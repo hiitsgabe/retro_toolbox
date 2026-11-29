@@ -48,6 +48,12 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
 
   bool _isChallenge(String host) => _challengeHosts.contains(host) || host.endsWith('.hcaptcha.com');
 
+  /// ShrinkMe pages run their own Cloudflare Turnstile. Turnstile rejects a
+  /// WebView whose core browser APIs were patched ("no modification to core
+  /// browser behavior" in Cloudflare's docs), so leave this family untouched:
+  /// the site resolves itself and [shouldOverrideUrlLoading] catches the file.
+  bool get _automate => widget.detected?.kind != ShortlinkKind.shrinkme;
+
   @override
   void dispose() {
     _poll?.cancel();
@@ -123,10 +129,17 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
           Expanded(
             child: InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(widget.url)),
-              initialUserScripts: UnmodifiableListView([UserScript(injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START, source: _bypassJs)]),
+              initialUserScripts:
+                  _automate ? UnmodifiableListView([UserScript(injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START, source: _bypassJs)]) : null,
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
                 domStorageEnabled: true,
+                databaseEnabled: true,
+                thirdPartyCookiesEnabled: true,
+                useWideViewPort: true,
+                loadWithOverviewMode: true,
+                allowFileAccess: true,
+                allowContentAccess: true,
                 mediaPlaybackRequiresUserGesture: false,
                 supportMultipleWindows: false,
                 javaScriptCanOpenWindowsAutomatically: false,
@@ -148,18 +161,25 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
                       }
                       return null;
                     });
-                setState(() => _status = 'Página carregada — aguardando a verificação…');
+                setState(() => _status =
+                    _automate ? 'Página carregada — aguardando a verificação…' : 'Resolva a verificação do Cloudflare na página; o app segue sozinho depois.');
                 _startPolling();
               },
               onLoadStop: (controller, url) async {
                 _check(url);
-                if (mounted && !_done) setState(() => _status = 'Página carregada — aguardando a verificação…');
-                // Belt and suspenders for platforms without document-start
-                // scripts: re-running is a no-op when the guard is already set.
-                try {
-                  await controller.evaluateJavascript(source: _bypassJs);
-                } catch (e) {
-                  debugPrint('Shortlink bypass injection failed: $e');
+                if (mounted && !_done) {
+                  setState(() => _status = _automate
+                      ? 'Página carregada — aguardando a verificação…'
+                      : 'Resolva a verificação do Cloudflare na página; o app segue sozinho depois.');
+                }
+                if (_automate) {
+                  // Belt and suspenders for platforms without document-start
+                  // scripts: re-running is a no-op when the guard is already set.
+                  try {
+                    await controller.evaluateJavascript(source: _bypassJs);
+                  } catch (e) {
+                    debugPrint('Shortlink bypass injection failed: $e');
+                  }
                 }
                 _startPolling();
               },
@@ -214,68 +234,6 @@ const _bypassJs = r'''
       }
     } catch (e) {}
   }
-  function interesting(url) {
-    return /\/links\/go|\/go\b|\/redirect|\/getlink|\/api\/|\/verify|\/link\b|\/download/i.test(url || '');
-  }
-  function scan(obj, depth) {
-    if (!obj || depth > 6) return;
-    if (Array.isArray(obj)) {
-      for (var i = 0; i < obj.length && i < 20; i++) scan(obj[i], depth + 1);
-      return;
-    }
-    if (typeof obj !== 'object') return;
-    var keys = ['url', 'destination', 'dest', 'redirect', 'target', 'href', 'goto', 'final', 'link'];
-    for (var k = 0; k < keys.length; k++) {
-      var v = obj[keys[k]];
-      if (typeof v === 'string' && /^https?:\/\//i.test(v)) { send(v); return; }
-    }
-    for (var key in obj) {
-      if (Object.prototype.hasOwnProperty.call(obj, key)) scan(obj[key], depth + 1);
-    }
-  }
-
-  // Popunders: never let the page spawn an ad window, and never trust a
-  // window.open URL as the destination (shrinkme-click fires one at its
-  // "Continue" button). Real destinations are read from the DOM/JSON instead.
-  try {
-    window.open = function () { return null; };
-  } catch (e) {}
-
-  var nativeFetch = window.fetch;
-  if (nativeFetch) {
-    window.fetch = function () {
-      var url = '';
-      try { url = typeof arguments[0] === 'string' ? arguments[0] : (arguments[0] && arguments[0].url) || ''; } catch (e) {}
-      var promise = nativeFetch.apply(this, arguments);
-      try {
-        if (interesting(url)) {
-          promise.then(function (res) {
-            try { res.clone().text().then(function (text) { try { scan(JSON.parse(text), 0); } catch (e) {} }); } catch (e) {}
-          });
-        }
-      } catch (e) {}
-      return promise;
-    };
-  }
-
-  var xhrOpen = XMLHttpRequest.prototype.open;
-  var xhrSend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open = function (method, url) {
-    this.__rtUrl = url;
-    return xhrOpen.apply(this, arguments);
-  };
-  XMLHttpRequest.prototype.send = function () {
-    var xhr = this;
-    try {
-      if (interesting(xhr.__rtUrl)) {
-        xhr.addEventListener('load', function () {
-          try { scan(JSON.parse(xhr.responseText), 0); } catch (e) {}
-        });
-      }
-    } catch (e) {}
-    return xhrSend.apply(this, arguments);
-  };
-
   function unblock(el) {
     if (!el) return;
     try {
