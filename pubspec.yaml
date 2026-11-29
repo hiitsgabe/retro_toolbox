@@ -1,7 +1,7 @@
 name: retro_toolbox
 description: Retro Toolbox
 publish_to: none
-version: 0.9.0+90
+version: 0.9.1+91
 
 environment:
   flutter: ">=3.35.7"
