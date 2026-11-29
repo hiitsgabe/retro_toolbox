@@ -41,8 +41,9 @@ class RtsServerService {
 
   /// A JSON listing the consumer auto-detects: [{name, size}, ...]. Download
   /// URLs are the folder URL + the encoded name.
-  static String buildListingJson(List<({String name, int size})> files) =>
-      jsonEncode([for (final f in files) {'name': f.name, 'size': f.size}]);
+  static String buildListingJson(List<({String name, int size})> files) => jsonEncode([
+        for (final f in files) {'name': f.name, 'size': f.size}
+      ]);
 
   /// Files in [folder] matching [formats] (all, if empty), as (name, size).
   static List<({String name, int size})> listFiles(Directory folder, List<String> formats) {
@@ -100,10 +101,7 @@ class RtsServerService {
   /// The catalog, announcing a game's [local] copy (from [localFiles]) instead.
   static List<({String name, int size})> forwardedListing(List<Game> games, Map<String, String> local) => [
         for (final g in games)
-          if (local[g.filename] case final l?)
-            (name: p.basename(l), size: File(l).lengthSync())
-          else
-            (name: g.filename, size: g.size),
+          if (local[g.filename] case final l?) (name: p.basename(l), size: File(l).lengthSync()) else (name: g.filename, size: g.size),
       ];
 
   static Future<List<String>> localAddresses() => TinfoilServerService.localAddresses();
@@ -142,7 +140,8 @@ class RtsServerService {
         final lib = _library;
         final entries = [
           for (var i = 0; i < _folders.length; i++) consoleJson(_folders[i], i, hostPort),
-          if (lib != null) for (final c in (await lib.consoles()).values) forwardedConsoleJson(c, hostPort),
+          if (lib != null)
+            for (final c in (await lib.consoles()).values) forwardedConsoleJson(c, hostPort),
         ];
         _send(req, jsonEncode(entries), ContentType('application', 'json', charset: 'utf-8'));
         return;
@@ -221,7 +220,14 @@ class RtsServerService {
         // unwritable: stream without a copy
       }
     }
-    await TinfoilServerService.proxyUpstream(req, url: game.url, headers: lib.authHeaders(c), transfers: activeTransfers, saveTo: saveTo);
+    await TinfoilServerService.proxyUpstream(
+      req,
+      url: game.url,
+      headers: lib.authHeaders(c),
+      transfers: activeTransfers,
+      saveTo: saveTo,
+      preferFastNode: game.url.contains('archive.org'),
+    );
   }
 
   void _send(HttpRequest req, String body, ContentType type) {

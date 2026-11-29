@@ -238,16 +238,27 @@ class TinfoilServerService {
       res.statusCode = HttpStatus.partialContent;
       res.headers.set(HttpHeaders.contentRangeHeader, 'bytes $start-$end/$length');
     }
+    res.bufferOutput = false;
     res.contentLength = end - start + 1;
-    transfers.value++;
+    final active = ++transfers.value;
+    final started = DateTime.now();
+    final status = res.statusCode;
+    var sent = 0;
     try {
       if (req.method == 'HEAD') {
         await res.close();
       } else {
-        await file.openRead(start, end + 1).pipe(res);
+        await res.addStream(file.openRead(start, end + 1).map((chunk) {
+          sent += chunk.length;
+          return chunk;
+        }));
+        await res.close();
       }
     } finally {
       transfers.value--;
+      if (req.method != 'HEAD' && length >= _logThreshold) {
+        _logTransfer('disk', p.basename(file.path), req.headers.value(HttpHeaders.rangeHeader), status, sent, started, active);
+      }
     }
   }
 
@@ -283,7 +294,7 @@ class TinfoilServerService {
     }
 
     final headers = _authHeaders!(entry.console);
-    await proxyUpstream(req, url: entry.game.url, headers: headers, transfers: activeTransfers);
+    await proxyUpstream(req, url: entry.game.url, headers: headers, transfers: activeTransfers, preferFastNode: entry.game.url.contains('archive.org'));
   }
 
   /// Streams [url] to [req] through the storage host's redirects, injecting
@@ -296,21 +307,32 @@ class TinfoilServerService {
   /// copied, and while one transfer writes a part, others just proxy.
   /// Counted in [transfers] while it runs.
   static Future<void> proxyUpstream(HttpRequest req,
-      {required String url, required Map<String, String> headers, required ValueNotifier<int> transfers, File? saveTo}) async {
+      {required String url, required Map<String, String> headers, required ValueNotifier<int> transfers, File? saveTo, bool preferFastNode = false}) async {
     final client = HttpClient();
     client.connectionTimeout = const Duration(seconds: 30);
     // A proxy must forward bytes verbatim: auto-decompressing while forwarding
     // the upstream (compressed) Content-Length corrupts the file so Tinfoil
     // reports "failed to open nsp".
     client.autoUncompress = false;
-    transfers.value++;
+    final range = req.headers.value(HttpHeaders.rangeHeader);
+    final active = ++transfers.value;
+    final started = DateTime.now();
+    var sent = 0;
     String? claimed;
+    debugPrint('proxy start ${Uri.parse(url).host} range=${range ?? '-'} active=$active');
     try {
       // Follow redirects with the data request itself (auth on every hop),
       // never a separate probe: some storage hosts hand out links that break
       // after one use, or close a probe's connection before its body.
-      final range = req.headers.value(HttpHeaders.rangeHeader);
       var target = Uri.parse(url);
+      if (preferFastNode) {
+        try {
+          target = await pickFastNode(target, headers, client);
+          debugPrint('proxy node ${target.host} for ${Uri.parse(url).host}');
+        } catch (e) {
+          debugPrint('node pick failed: $e');
+        }
+      }
       HttpClientResponse upstreamRes;
       for (var hop = 0;; hop++) {
         final upstreamReq = await client.getUrl(target);
@@ -332,6 +354,7 @@ class TinfoilServerService {
         return;
       }
       req.response.statusCode = upstreamRes.statusCode;
+      req.response.bufferOutput = false;
       for (final h in [
         HttpHeaders.contentLengthHeader,
         HttpHeaders.contentRangeHeader,
@@ -365,7 +388,12 @@ class TinfoilServerService {
         }
       }
       if (claimed == null) {
-        await upstreamRes.pipe(req.response);
+        await req.response.addStream(upstreamRes.map((chunk) {
+          sent += chunk.length;
+          return chunk;
+        }));
+        await req.response.close();
+        _logTransfer('proxy', '${target.host}/${p.basename(target.path)}', range, upstreamRes.statusCode, sent, started, active);
         return;
       }
       final sink = part!.openWrite(); // FileMode.write: truncates a stale part
@@ -386,6 +414,7 @@ class TinfoilServerService {
         )));
         // Serve the client first: a local disk failure must not hang it.
         await req.response.close();
+        _logTransfer('proxy', '${target.host}/${p.basename(target.path)}', range, upstreamRes.statusCode, written, started, active);
       } catch (_) {
         await sink.close().catchError((_) {});
         await part.delete().catchError((_) => part);
@@ -409,6 +438,87 @@ class TinfoilServerService {
       if (claimed != null) _partsInFlight.remove(claimed);
       transfers.value--;
       client.close();
+    }
+  }
+
+  /// Big transfers get one line each: bytes, seconds and the active count show
+  /// whether the PS4 is using one connection or several.
+  static const _logThreshold = 8 * 1024 * 1024;
+
+  static void _logTransfer(String kind, String name, String? range, int status, int bytes, DateTime started, int active) {
+    final seconds = DateTime.now().difference(started).inMilliseconds / 1000;
+    final mbps = seconds > 0 ? bytes * 8 / 1e6 / seconds : 0;
+    debugPrint('$kind $name range=${range ?? '-'} status=$status '
+        '${(bytes / (1024 * 1024)).toStringAsFixed(1)}MB in ${seconds.toStringAsFixed(1)}s '
+        '(${mbps.toStringAsFixed(1)}Mbps) active=$active');
+  }
+
+  /// The IA spreads an item over several data nodes and some are far slower
+  /// than others: one slow node turns a 20GB download into hours. A redirect
+  /// to `dn710604.ca` measured ~100-150Mbps here while `dn801201.us` gave
+  /// ~7Mbps. IA's node links are reusable (unlike the one-shot storage links
+  /// [proxyUpstream] must not probe), so pick a fast node before streaming
+  /// and cache it for the session.
+  static const _probeBytes = 4 * 1024 * 1024;
+  static final _fastNodes = <String, ({String url, DateTime at})>{};
+
+  /// Resolves [original], probes each node a redirect hands out and returns
+  /// the fastest. Falls back to [original] when none answers.
+  static Future<Uri> pickFastNode(Uri original, Map<String, String> headers, HttpClient client,
+      {int probeBytes = _probeBytes, Duration budget = const Duration(milliseconds: 1200), int attempts = 3}) async {
+    final key = original.toString();
+    final cached = _fastNodes[key];
+    if (cached != null && DateTime.now().difference(cached.at) < const Duration(hours: 1)) {
+      return Uri.parse(cached.url);
+    }
+    Uri? best;
+    var bestMs = 1 << 62;
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      final probed = await _probeNode(original, headers, client, probeBytes);
+      if (probed != null && probed.ms < bestMs) {
+        best = probed.node;
+        bestMs = probed.ms;
+        // Fast enough: don't burn more probe bytes.
+        if (probed.ms <= budget.inMilliseconds) break;
+      }
+    }
+    if (best == null) return original;
+    _fastNodes[key] = (url: best.toString(), at: DateTime.now());
+    debugPrint('node pick ${best.host} ${bestMs}ms for ${(probeBytes / 1048576).toStringAsFixed(1)}MB');
+    return best;
+  }
+
+  static Future<({Uri node, int ms})?> _probeNode(Uri original, Map<String, String> headers, HttpClient client, int probeBytes) async {
+    try {
+      var target = original;
+      HttpClientResponse res;
+      for (var hop = 0;; hop++) {
+        final request = await client.getUrl(target);
+        request.followRedirects = false;
+        headers.forEach(request.headers.set);
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-${probeBytes - 1}');
+        res = await request.close();
+        final location = res.headers.value(HttpHeaders.locationHeader);
+        if (!res.isRedirect || location == null || hop >= 5) break;
+        await res.drain<void>().catchError((_) {});
+        target = target.resolve(location);
+      }
+      if (res.statusCode >= 400) {
+        await res.drain<void>();
+        return null;
+      }
+      final started = DateTime.now();
+      var got = 0;
+      await for (final chunk in res) {
+        got += chunk.length;
+        if (got >= probeBytes) break;
+      }
+      // A node that answered almost nothing is no candidate.
+      if (got < probeBytes ~/ 2) return null;
+      return (node: target, ms: DateTime.now().difference(started).inMilliseconds);
+    } catch (e) {
+      debugPrint('node probe failed: $e');
+      return null;
     }
   }
 

@@ -52,8 +52,7 @@ class FpkgiServerService {
     final raw = await rootBundle.loadString('assets/boxarts/playstation_4.json');
     final list = jsonDecode(raw) as List<dynamic>;
     _boxarts = {
-      for (final item in list)
-        normalizeTitle((item['name'] as String?) ?? ''): (item['image'] as String?) ?? '',
+      for (final item in list) normalizeTitle((item['name'] as String?) ?? ''): (item['image'] as String?) ?? '',
     };
     return _boxarts;
   }
@@ -101,7 +100,8 @@ class FpkgiServerService {
   /// Builds the FPKGi `{"DATA": {pkgUrl: {...}}}` document and the route map
   /// keyed `<consoleId>/<idx>` for packages plus CUSA ids for covers.
   /// [hostPort] is the address the PS4 reached us on (its Host header).
-  static (Map<String, dynamic>, Map<String, FpkgiEntry>, Set<String>) buildData(Map<Console, List<Game>> gamesByConsole, String hostPort, {Map<String, String> Function(Console)? localFiles}) {
+  static (Map<String, dynamic>, Map<String, FpkgiEntry>, Set<String>) buildData(Map<Console, List<Game>> gamesByConsole, String hostPort,
+      {Map<String, String> Function(Console)? localFiles}) {
     final data = <String, dynamic>{};
     final routes = <String, FpkgiEntry>{};
     final icons = <String>{};
@@ -227,11 +227,18 @@ class FpkgiServerService {
       return;
     }
     final local = entry.localPath;
+    debugPrint('fpkg package $key local=${local != null} range=${req.headers.value(HttpHeaders.rangeHeader) ?? '-'} active=${activeTransfers.value}');
     if (local != null && File(local).existsSync()) {
       await TinfoilServerService.serveFile(req, File(local), transfers: activeTransfers);
       return;
     }
-    await TinfoilServerService.proxyUpstream(req, url: entry.game.url, headers: _authHeaders!(entry.console), transfers: activeTransfers);
+    await TinfoilServerService.proxyUpstream(
+      req,
+      url: entry.game.url,
+      headers: _authHeaders!(entry.console),
+      transfers: activeTransfers,
+      preferFastNode: entry.game.url.contains('archive.org'),
+    );
   }
 
   /// Streams one cover from the FPKGi icons item (also access-restricted).
