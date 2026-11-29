@@ -5,7 +5,9 @@ class DownloadService {
   Future<FileDownloader> initialize() async {
     FileDownloader().configure(
       globalConfig: [
-        (Config.holdingQueue, null), // Disable this queue, use our queue system instead
+        // Disable this queue, use our queue system instead. `null` matched no case and left the
+        // desktop cap of 10 tasks, which counts every chunk of a parallel download.
+        (Config.holdingQueue, Config.never),
         (Config.requestTimeout, 60),
         (Config.resourceTimeout, 3600),
       ],
@@ -48,14 +50,43 @@ class DownloadService {
     return FileDownloader();
   }
 
-  DownloadTask createDownloadTask({
+  static const _minChunkedSize = 256 << 20;
+
+  /// Connections for one file. Hosts like archive.org cap each connection at ~1-2 MB/s, so a
+  /// big file goes in chunks. Every chunk is a task of its own, and Android's WorkManager runs
+  /// at most 20 at once: a parent waiting on chunks that cannot start would never finish.
+  static int chunksFor(int? fileSize, int parallelDownloads) {
+    if (fileSize == null || fileSize < _minChunkedSize) return 1;
+    return (20 ~/ parallelDownloads - 1).clamp(1, 8);
+  }
+
+  Future<DownloadTask> createDownloadTask({
     required String taskId,
     required String url,
     required String fileName,
     required String directory,
+    required int parallelDownloads,
     String group = 'default',
     Map<String, String>? headers,
-  }) {
+  }) async {
+    final requestHeaders = buildDownloadHeaders(url, headers);
+    final chunks = chunksFor(await rangedFileSize(url, requestHeaders), parallelDownloads);
+    if (chunks > 1) {
+      return ParallelDownloadTask(
+        taskId: taskId,
+        url: url,
+        chunks: chunks,
+        filename: fileName,
+        baseDirectory: BaseDirectory.root,
+        directory: directory,
+        group: group,
+        updates: Updates.statusAndProgress,
+        allowPause: true,
+        priority: 5,
+        retries: 3,
+        headers: requestHeaders,
+      );
+    }
     return DownloadTask(
       taskId: taskId,
       url: url,
@@ -67,7 +98,7 @@ class DownloadService {
       allowPause: true,
       priority: 5,
       retries: 3,
-      headers: buildDownloadHeaders(url, headers),
+      headers: requestHeaders,
     );
   }
 

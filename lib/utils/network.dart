@@ -64,6 +64,26 @@ Future<bool> servesAFile(String url, [Map<String, String>? headers]) async {
   }
 }
 
+/// Size of the file at [url] when its server serves byte ranges, else null. Asks with HEAD and
+/// the same checks background_downloader makes before it splits a download into chunks.
+Future<int?> rangedFileSize(String url, [Map<String, String>? headers]) async {
+  final client = HttpClient();
+  client.connectionTimeout = const Duration(seconds: 30);
+  try {
+    final request = await client.headUrl(Uri.parse(url));
+    headers?.forEach(request.headers.set);
+    final response = await request.close();
+    await response.drain<void>();
+    if (response.statusCode != 200) return null;
+    if (response.headers.value(HttpHeaders.acceptRangesHeader) != 'bytes') return null;
+    return response.contentLength > 0 ? response.contentLength : null;
+  } on Exception {
+    return null;
+  } finally {
+    client.close();
+  }
+}
+
 /// Resolves a buzzheavier.com file link to its direct download URL. Verified
 /// flow (htmx site, behind Cloudflare):
 ///   1. GET the file page — HTML with a hx-get button to the download

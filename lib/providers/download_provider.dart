@@ -643,11 +643,12 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
       headers.clear();
     }
 
-    final downloadTask = downloadService.createDownloadTask(
+    final downloadTask = await downloadService.createDownloadTask(
       taskId: taskId,
       url: url,
       fileName: fileName,
       directory: downloadDir,
+      parallelDownloads: _ref.read(settingsProvider.notifier).getMaxParallelDownloads(),
       group: group,
       headers: headers.isEmpty ? null : headers,
     );
