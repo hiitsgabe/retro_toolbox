@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:retro_toolbox/services/shortlink_detector.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 /// Full-screen browser that resolves an ad-gated shortlink to its final URL.
 ///
@@ -33,7 +35,7 @@ class ShortlinkBypassScreen extends StatefulWidget {
 class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
   InAppWebViewController? _controller;
   bool _done = false;
-  String _status = 'Resolvendo o shortlink…';
+  String _status = 'Resolving shortlink…';
 
   static const _challengeHosts = {
     'challenges.cloudflare.com',
@@ -70,15 +72,45 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
   }
 
   Future<void> _reload() async {
-    setState(() => _status = 'Recarregando…');
+    setState(() => _status = 'Reloading…');
     await _controller?.reload();
+  }
+
+  /// Cloudflare Turnstile rejects old WebViews (this device ships 109 while
+  /// Chrome is 158). Chrome is the reliable place to solve it; the user comes
+  /// back with the final link.
+  Future<void> _openChrome() async {
+    final raw = (await _controller?.getUrl())?.toString() ?? widget.url;
+    final uri = Uri.tryParse(raw);
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (mounted) {
+        setState(() => _status = 'Solve it in Chrome. Copy the download link, then back here: ⋮ → Paste final link.');
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not open Chrome: $e')));
+    }
+  }
+
+  Future<void> _pasteFinal() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim();
+    if (text == null || text.isEmpty) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Copy the download link in Chrome first.')));
+      return;
+    }
+    if (!_acceptable(text)) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Still a shortlink, captcha or ad.')));
+      return;
+    }
+    _finish(text);
   }
 
   Future<void> _useCurrent() async {
     final raw = (await _controller?.getUrl())?.toString();
     if (raw == null || !_acceptable(raw)) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Ainda é um shortlink, captcha ou anúncio.')));
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Still a shortlink, captcha or ad.')));
       }
       return;
     }
@@ -92,11 +124,22 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
       appBar: AppBar(
         title: Text('Bypass — $label'),
         actions: [
-          IconButton(tooltip: 'Recarregar', onPressed: _controller == null ? null : _reload, icon: const Icon(Icons.refresh)),
+          IconButton(tooltip: 'Reload', onPressed: _controller == null ? null : _reload, icon: const Icon(Icons.refresh)),
           IconButton(tooltip: 'Usar link atual', onPressed: _controller == null ? null : _useCurrent, icon: const Icon(Icons.link)),
+          PopupMenuButton<String>(
+            tooltip: 'More',
+            onSelected: (value) {
+              if (value == 'chrome') _openChrome();
+              if (value == 'paste') _pasteFinal();
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'chrome', child: Text('Open in Chrome')),
+              PopupMenuItem(value: 'paste', child: Text('Paste final link')),
+            ],
+          ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancelar'),
+            child: const Text('Cancel'),
           ),
         ],
       ),
@@ -133,20 +176,19 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
                     handlerName: 'rtShortlinkStatus',
                     callback: (args) {
                       if (args.isNotEmpty && args.first == 'captcha' && mounted && !_done) {
-                        setState(() => _status = 'Resolva o captcha na página. Toque em Recarregar se a página travar.');
+                        setState(
+                            () => _status = 'Cloudflare rejected this WebView. Use ⋮ → Open in Chrome; copy the download link, then ⋮ → Paste final link.');
                       }
                       return null;
                     });
-                setState(() => _status = _isShrinkme
-                    ? 'Resolva a verificação do Cloudflare na página; o app segue sozinho depois.'
-                    : 'Página carregada — aguardando a verificação…');
+                setState(() =>
+                    _status = _isShrinkme ? 'Solve the Cloudflare check on the page; the app continues on its own.' : 'Page loaded — waiting for the check…');
               },
               onLoadStop: (controller, url) async {
                 if (_done) return;
                 if (mounted) {
-                  setState(() => _status = _isShrinkme
-                      ? 'Resolva a verificação do Cloudflare na página; o app segue sozinho depois.'
-                      : 'Página carregada — aguardando a verificação…');
+                  setState(() =>
+                      _status = _isShrinkme ? 'Solve the Cloudflare check on the page; the app continues on its own.' : 'Page loaded — waiting for the check…');
                 }
                 // Re-running is a no-op when the guard is already set; the
                 // script only reads the DOM and clicks, never patches a native
