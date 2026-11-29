@@ -191,9 +191,11 @@ class GameRowBody extends StatelessWidget {
                                 if (isNarrow)
                                   Text.rich(
                                     TextSpan(children: [
-                                      TextSpan(text: formatBytes(game.size)),
+                                      TextSpan(text: formatBytes(gameState.totalBytes)),
                                       const TextSpan(text: '  ·  '),
-                                      TextSpan(text: gameState.statusText, style: TextStyle(color: getStatusColor(context, gameState.status), fontWeight: FontWeight.w500)),
+                                      TextSpan(
+                                          text: gameState.statusText,
+                                          style: TextStyle(color: getStatusColor(context, gameState.status), fontWeight: FontWeight.w500)),
                                     ]),
                                     key: const ValueKey('row-size-status'),
                                     style: TextStyle(
@@ -212,7 +214,7 @@ class GameRowBody extends StatelessWidget {
                         SizedBox(
                           width: sizeColumnWidth,
                           child: Text(
-                            formatBytes(game.size),
+                            formatBytes(gameState.totalBytes),
                             style: TextStyle(
                               fontSize: DeviceClass.of(context).textFloor,
                               color: Theme.of(context).colorScheme.onSurfaceVariant,

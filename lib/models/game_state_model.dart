@@ -36,6 +36,10 @@ class GameState {
   final double extractionProgress;
   final double networkSpeed;
   final Duration timeRemaining;
+
+  /// Total the downloader reported for this transfer; 0 when the server sends
+  /// no Content-Length. [totalBytes] falls back to the catalog's size.
+  final int expectedBytes;
   final bool isInteractable;
   final Set<GameAction> availableActions;
   final bool showProgressBar;
@@ -61,6 +65,7 @@ class GameState {
     this.extractionProgress = 0.0,
     this.networkSpeed = 0.0,
     this.timeRemaining = Duration.zero,
+    this.expectedBytes = 0,
     this.isInteractable = true,
     this.availableActions = const {GameAction.loading},
     this.showProgressBar = false,
@@ -78,6 +83,7 @@ class GameState {
     double? extractionProgress,
     double? networkSpeed,
     Duration? timeRemaining,
+    int? expectedBytes,
     bool? isSelected,
     bool? isInteractable,
     Set<GameAction>? availableActions,
@@ -94,6 +100,7 @@ class GameState {
       extractionProgress: extractionProgress ?? this.extractionProgress,
       networkSpeed: networkSpeed ?? this.networkSpeed,
       timeRemaining: timeRemaining ?? this.timeRemaining,
+      expectedBytes: expectedBytes ?? this.expectedBytes,
       isInteractable: isInteractable ?? this.isInteractable,
       availableActions: availableActions ?? this.availableActions,
       showProgressBar: showProgressBar ?? this.showProgressBar,
@@ -106,6 +113,13 @@ class GameState {
       movingToDestination: movingToDestination ?? this.movingToDestination,
     );
   }
+
+  /// The size to show: what the transfer reports, or the catalog's value when the
+  /// server sends no Content-Length.
+  int get totalBytes => expectedBytes > 0 ? expectedBytes : game.size;
+
+  /// Bytes of the transfer already on the way, from [currentProgress].
+  int get downloadedBytes => (currentProgress.clamp(0.0, 1.0) * totalBytes).round();
 
   String get statusText {
     switch (status) {

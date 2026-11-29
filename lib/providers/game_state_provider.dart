@@ -17,13 +17,13 @@ import 'package:retro_toolbox/services/directory_service.dart';
 final gameStateProvider = Provider.family<GameState, Game>((ref, game) {
   final manager = ref.watch(gameStateManagerProvider.notifier);
   final currentState = ref.watch(gameStateManagerProvider)[game.gameId];
-  
+
   if (currentState == null) return GameState(game: game);
-  
+
   if (currentState.status == GameStatus.init && !manager.isResolving(game.gameId)) {
     Future.microtask(() => manager.resolveState(game.gameId));
   }
-  
+
   return currentState;
 });
 
@@ -34,14 +34,9 @@ final gameStateManagerProvider = StateNotifierProvider<GameStateManager, Map<Str
 class GameStateManager extends StateNotifier<Map<String, GameState>> {
   final Ref _ref;
   final Map<String, bool> _resolving = {};
-  
+
   static bool _isInFlight(GameStatus s) => switch (s) {
-        GameStatus.downloadQueued ||
-        GameStatus.downloading ||
-        GameStatus.downloadPaused ||
-        GameStatus.extractionQueued ||
-        GameStatus.extracting =>
-          true,
+        GameStatus.downloadQueued || GameStatus.downloading || GameStatus.downloadPaused || GameStatus.extractionQueued || GameStatus.extracting => true,
         _ => false,
       };
 
@@ -144,6 +139,7 @@ class GameStateManager extends StateNotifier<Map<String, GameState>> {
         currentProgress: progress?.progress ?? 0.0,
         networkSpeed: progress?.networkSpeed ?? 0.0,
         timeRemaining: progress?.timeRemaining ?? Duration.zero,
+        expectedBytes: progress?.expectedFileSize ?? current.expectedBytes,
         showProgressBar: true,
         isInteractable: false,
         availableActions: {GameAction.pause, GameAction.cancel},

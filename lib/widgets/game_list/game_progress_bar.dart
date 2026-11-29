@@ -29,7 +29,7 @@ class GameProgressBar extends StatelessWidget {
               minHeight: 4,
             ),
           ),
-          if (gameState.currentProgress > 0)
+          if (gameState.currentProgress > 0 || gameState.totalBytes > 0)
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Row(
@@ -42,11 +42,15 @@ class GameProgressBar extends StatelessWidget {
                       color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
                     ),
                   ),
-                  Text(
-                    _getProgressText(gameState),
-                    style: TextStyle(
-                      fontSize: DeviceClass.of(context).textFloor,
-                      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+                  Flexible(
+                    child: Text(
+                      _getProgressText(gameState),
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.end,
+                      style: TextStyle(
+                        fontSize: DeviceClass.of(context).textFloor,
+                        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+                      ),
                     ),
                   ),
                 ],
@@ -61,12 +65,17 @@ class GameProgressBar extends StatelessWidget {
     switch (gameState.status) {
       case GameStatus.downloading:
         if (gameState.movingToDestination) return 'Moving to destination...';
+        final total = gameState.totalBytes;
+        final received = gameState.downloadedBytes;
+        final size = total > 0 ? '${formatBytes(received)} / ${formatBytes(total)}' : '';
         final speed = formatNetworkSpeed(gameState.networkSpeed);
-        final timeLeft = formatTimeRemaining(gameState.timeRemaining);
-        if (timeLeft.isNotEmpty) {
-          return '$speed - $timeLeft left';
+        var eta = gameState.timeRemaining;
+        if (eta <= Duration.zero && total > 0 && gameState.networkSpeed > 0) {
+          final remaining = (total - received).clamp(0, total);
+          eta = Duration(seconds: (remaining / (gameState.networkSpeed * 1024 * 1024)).round());
         }
-        return speed;
+        final timeLeft = formatTimeRemaining(eta);
+        return [if (size.isNotEmpty) size, speed, if (timeLeft.isNotEmpty) '$timeLeft left'].join(' · ');
       case GameStatus.extracting:
         return gameState.isTransfer ? 'Downloading...' : 'Extracting...';
       case GameStatus.downloadQueued:
