@@ -9,6 +9,7 @@ class AppSettings {
   static const String chdIsoAsCd = 'chdIsoAsCd';
   static const String groupVersions = 'groupVersions';
   static const String downloadAllDiscs = 'downloadAllDiscs';
+
   /// Install an APK once it finishes downloading, and delete it after.
   static const String installApks = 'installApks';
   static const String updatesDir = 'updatesDir';
@@ -77,9 +78,7 @@ class AppSettings {
   bool get isFbiEnabled => fbiEnabled ?? false;
   bool get isFpkgiEnabled => fpkgiEnabled ?? false;
 
-  bool get hasIaCredentials =>
-      iaAccessKey != null && iaAccessKey!.isNotEmpty &&
-      iaSecretKey != null && iaSecretKey!.isNotEmpty;
+  bool get hasIaCredentials => iaAccessKey != null && iaAccessKey!.isNotEmpty && iaSecretKey != null && iaSecretKey!.isNotEmpty;
 
   bool get hasNszKeys => nszKeysPath != null && nszKeysPath!.isNotEmpty;
 
@@ -178,20 +177,30 @@ class BaseSettings {
   final bool? extractToFolder;
   final String? authToken;
   final bool? autoApplyFormations;
+
   /// Per-console handler choice: a GameHandler id, or 'none'. Null = catalog's.
   final String? additionalHandler;
+
   /// Per-console: the CHD handler packs an .iso as a CD CHD (AetherSX2) instead of a DVD one.
   final bool? chdIsoAsCd;
+
   /// The game list shows one entry per game (its versions, discs and extras inside). Null = on.
   final bool? groupVersions;
+
   /// Download on a grouped game gets every disc. Null = on.
   final bool? downloadAllDiscs;
+
+  /// Install an APK once it finishes downloading. Null = off.
+  final bool? installApks;
+
   /// Per console: where its updates go. Null = a folder named updates in its
   /// download folder.
   final String? updatesDir;
+
   /// Per console: how its updates are unpacked, a Decompress name. Null = as
   /// the game.
   final String? updateDecompress;
+
   /// Per console: what runs on its updates, a GameHandler id or 'none'. Null
   /// = as the game.
   final String? updateHandler;
@@ -208,6 +217,7 @@ class BaseSettings {
     this.chdIsoAsCd,
     this.groupVersions,
     this.downloadAllDiscs,
+    this.installApks,
     this.updatesDir,
     this.updateDecompress,
     this.updateHandler,
@@ -227,6 +237,7 @@ class BaseSettings {
     bool? chdIsoAsCd,
     bool? groupVersions,
     bool? downloadAllDiscs,
+    bool? installApks,
     String? updatesDir,
     String? updateDecompress,
     String? updateHandler,
@@ -243,6 +254,7 @@ class BaseSettings {
       chdIsoAsCd: chdIsoAsCd ?? this.chdIsoAsCd,
       groupVersions: groupVersions ?? this.groupVersions,
       downloadAllDiscs: downloadAllDiscs ?? this.downloadAllDiscs,
+      installApks: installApks ?? this.installApks,
       updatesDir: updatesDir ?? this.updatesDir,
       updateDecompress: updateDecompress ?? this.updateDecompress,
       updateHandler: updateHandler ?? this.updateHandler,
@@ -290,6 +302,8 @@ class BaseSettings {
         return groupVersions as T?;
       case AppSettings.downloadAllDiscs:
         return downloadAllDiscs as T?;
+      case AppSettings.installApks:
+        return installApks as T?;
       case AppSettings.updatesDir:
         return updatesDir as T?;
       case AppSettings.updateDecompress:
@@ -318,6 +332,7 @@ class BaseSettings {
       chdIsoAsCd: next.chdIsoAsCd,
       groupVersions: next.groupVersions,
       downloadAllDiscs: next.downloadAllDiscs,
+      installApks: next.installApks,
       updatesDir: next.updatesDir,
       updateDecompress: next.updateDecompress,
       updateHandler: next.updateHandler,
@@ -353,6 +368,8 @@ class BaseSettings {
         return copyWith(groupVersions: value as bool?);
       case AppSettings.downloadAllDiscs:
         return copyWith(downloadAllDiscs: value as bool?);
+      case AppSettings.installApks:
+        return copyWith(installApks: value as bool?);
       case AppSettings.updatesDir:
         return copyWith(updatesDir: value as String?);
       case AppSettings.updateDecompress:
@@ -378,6 +395,7 @@ class BaseSettings {
       // 'groupDiscs' is the key before grouping covered versions; a saved choice carries over.
       groupVersions: (json[AppSettings.groupVersions] ?? json['groupDiscs']) as bool?,
       downloadAllDiscs: json[AppSettings.downloadAllDiscs] as bool?,
+      installApks: json[AppSettings.installApks] as bool?,
       updatesDir: json[AppSettings.updatesDir] as String?,
       updateDecompress: json[AppSettings.updateDecompress] as String?,
       updateHandler: json[AppSettings.updateHandler] as String?,
