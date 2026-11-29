@@ -229,3 +229,11 @@ bool looksLikeAdHost(String host) {
   if (isAdHost(normalized)) return true;
   return _adTokens.any(normalized.contains);
 }
+
+// Popunder networks rotate throwaway domains, but keep their URL shapes:
+// `/afu.php?zoneid=` and `/4/<zone or hash>`.
+final _adPath = RegExp(r'^/(afu\.php|4/([0-9]+|[0-9a-f]{32})/?)$');
+
+/// [looksLikeAdHost] plus the URL shapes of popunder networks whose domains
+/// change too often to list.
+bool looksLikeAdUrl(Uri uri) => looksLikeAdHost(uri.host) || _adPath.hasMatch(uri.path);

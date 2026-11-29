@@ -81,4 +81,18 @@ void main() {
       expect(looksLikeAdHost(''), isFalse);
     });
   });
+
+  group('looksLikeAdUrl', () {
+    test('flags popunder URL shapes on rotating domains', () {
+      expect(looksLikeAdUrl(Uri.parse('https://ay267.com/afu.php?zoneid=7737531')), isTrue);
+      expect(looksLikeAdUrl(Uri.parse('https://sowve.com/4/10afaec35404ffd5edbad0131bb38ee6?ibid=x')), isTrue);
+      expect(looksLikeAdUrl(Uri.parse('https://omg10.com/4/10628127/?var=1')), isTrue);
+    });
+
+    test('leaves file and article URLs alone', () {
+      expect(looksLikeAdUrl(Uri.parse('https://archive.org/download/x/4/123.zip')), isFalse);
+      expect(looksLikeAdUrl(Uri.parse('https://themepluginblog.com/astra-vs-kadence/')), isFalse);
+      expect(looksLikeAdUrl(Uri.parse('https://example.com/4/about')), isFalse);
+    });
+  });
 }

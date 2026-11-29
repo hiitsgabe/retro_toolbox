@@ -35,6 +35,7 @@ class ShortlinkBypassScreen extends StatefulWidget {
 class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
   InAppWebViewController? _controller;
   bool _done = false;
+  Timer? _tokenWatch;
   String _status = 'Resolving shortlink…';
 
   static const _challengeHosts = {
@@ -53,6 +54,7 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
 
   @override
   void dispose() {
+    _tokenWatch?.cancel();
     super.dispose();
   }
 
@@ -60,7 +62,7 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
     final uri = Uri.tryParse(raw.trim());
     if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) return false;
     final host = uri.host.toLowerCase();
-    return !isShortlinkHost(host) && !looksLikeAdHost(host) && !_isChallenge(host);
+    return !isShortlinkHost(host) && !looksLikeAdUrl(uri) && !_isChallenge(host);
   }
 
   void _finish(String raw) {
@@ -68,6 +70,7 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
     final url = raw.trim();
     if (!_acceptable(url)) return;
     _done = true;
+    _tokenWatch?.cancel();
     if (mounted) Navigator.of(context).pop(url);
   }
 
@@ -148,7 +151,11 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
           Expanded(
             child: InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(widget.url)),
-              initialUserScripts: UnmodifiableListView([UserScript(injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START, source: _bypassJs)]),
+              // ShrinkMe hosts its own Turnstile, which fails once any script is
+              // injected into the page; later hops still get the bypass on load.
+              initialUserScripts: _isShrinkme
+                  ? null
+                  : UnmodifiableListView([UserScript(injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START, source: _bypassJs)]),
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
                 domStorageEnabled: true,
@@ -159,7 +166,9 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
                 allowFileAccess: true,
                 allowContentAccess: true,
                 mediaPlaybackRequiresUserGesture: false,
-                supportMultipleWindows: false,
+                // Popups must be caught, not refused: a refused window.open loads
+                // the ad over the page itself and the chain is lost.
+                supportMultipleWindows: true,
                 javaScriptCanOpenWindowsAutomatically: false,
                 useShouldOverrideUrlLoading: true,
                 useOnDownloadStart: true,
@@ -185,19 +194,36 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
                     _status = _isShrinkme ? 'Solve the Cloudflare check on the page; the app continues on its own.' : 'Page loaded — waiting for the check…');
               },
               onLoadStop: (controller, url) async {
+                debugPrint('[rt] load $url');
                 if (_done) return;
                 if (mounted) {
                   setState(() =>
                       _status = _isShrinkme ? 'Solve the Cloudflare check on the page; the app continues on its own.' : 'Page loaded — waiting for the check…');
                 }
-                // Re-running is a no-op when the guard is already set; the
-                // script only reads the DOM and clicks, never patches a native
-                // browser API (Turnstile rejects a modified browser).
+                _tokenWatch?.cancel();
+                if (url != null && detectShortlink(url.toString())?.kind == ShortlinkKind.shrinkme) {
+                  // Read-only until the user passes Turnstile; clicking on before
+                  // the token exists is what made the check fail.
+                  _tokenWatch = Timer.periodic(const Duration(seconds: 1), (_) async {
+                    try {
+                      final passed = await controller.evaluateJavascript(source: _turnstilePassedJs);
+                      if (passed == true) {
+                        _tokenWatch?.cancel();
+                        await controller.evaluateJavascript(source: _bypassJs);
+                      }
+                    } catch (_) {}
+                  });
+                  return;
+                }
                 try {
                   await controller.evaluateJavascript(source: _bypassJs);
                 } catch (e) {
                   debugPrint('Shortlink bypass injection failed: $e');
                 }
+              },
+              onCreateWindow: (controller, action) async {
+                debugPrint('[rt] popup dropped ${action.request.url}');
+                return true;
               },
               onDownloadStartRequest: (controller, request) {
                 final raw = request.url.toString();
@@ -210,7 +236,10 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
                 if (uri.scheme != 'http' && uri.scheme != 'https') return NavigationActionPolicy.CANCEL;
                 // Follow the chain; an intermediate landing page is not the
                 // file. Only known ad origins are cut.
-                if (looksLikeAdHost(uri.host.toLowerCase())) return NavigationActionPolicy.CANCEL;
+                if (looksLikeAdUrl(uri)) {
+                  debugPrint('[rt] blocked ad nav $uri');
+                  return NavigationActionPolicy.CANCEL;
+                }
                 return NavigationActionPolicy.ALLOW;
               },
             ),
@@ -235,6 +264,10 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
     );
   }
 }
+
+const _turnstilePassedJs = r'''
+!!Array.prototype.some.call(document.querySelectorAll('[name="cf-turnstile-response"]'), function (el) { return !!el.value; })
+''';
 
 const _bypassJs = r'''
 (function () {
@@ -263,6 +296,7 @@ const _bypassJs = r'''
     var el = document.querySelector(selector);
     if (!el || el.__rtClicked) return false;
     el.__rtClicked = true;
+    console.log('[rt] click ' + selector + ' ' + location.href);
     unblock(el);
     try { el.click(); } catch (e) {}
     try { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); } catch (e) {}
@@ -272,6 +306,7 @@ const _bypassJs = r'''
     var form = document.querySelector(selector);
     if (!form || form.__rtSubmitted) return false;
     form.__rtSubmitted = true;
+    console.log('[rt] submit ' + selector + ' ' + location.href);
     try { form.submit(); } catch (e) {}
     try { if (form.requestSubmit) form.requestSubmit(); } catch (e) {}
     return true;
@@ -286,7 +321,7 @@ const _bypassJs = r'''
       + ' iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"]');
   }
   function captchaBlocked() {
-    if (captchaPresent()) return true;
+    if (captchaPresent()) return captchaPending();
     var text = (document.body && document.body.innerText || '').toLowerCase();
     return text.indexOf('captcha') !== -1 && /(fail|incorrect|try again|not passed|verification)/.test(text);
   }
@@ -303,13 +338,17 @@ const _bypassJs = r'''
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (el.__rtClicked) continue;
+      // A disabled or hidden button is still counting down; forcing it early
+      // reposts the same page, which looped the SMG article chain.
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true' || el.hidden || !el.offsetParent) continue;
+      if (el.getAttribute && (el.getAttribute('href') || '').charAt(0) === '#') continue;
       if (!solved && el.closest && el.closest('#captchaShortlink, .cf-turnstile, .g-recaptcha, .h-captcha') && captchaPending()) continue;
       var text = (el.innerText || el.value || el.textContent || '').toLowerCase();
       if (!text) continue;
       for (var w = 0; w < words.length; w++) {
         if (text.indexOf(words[w]) !== -1) {
           el.__rtClicked = true;
-          unblock(el);
+          console.log('[rt] clickText ' + words[w] + ' ' + (el.outerHTML || '').slice(0, 160) + ' ' + location.href);
           try { el.click(); } catch (e) {}
           return true;
         }
@@ -343,8 +382,17 @@ const _bypassJs = r'''
     // Themezon-style safelink: post the hidden token, then follow #nextPage.
     var token = document.querySelector('input[name="newwpsafelink"]');
     var next = document.querySelector('#nextPage a');
-    if (token && token.value && !window.__rtThemezon) {
+    // Article 2 carries the token too; following #nextPage first stops the
+    // re-POST that bounced between the two articles forever.
+    if (next && next.href && next.href.indexOf('#') === -1) {
+      if (!window.__rtNextPage) {
+        window.__rtNextPage = true;
+        console.log('[rt] nextPage ' + next.href);
+        location.href = next.href;
+      }
+    } else if (token && token.value && !window.__rtThemezon) {
       window.__rtThemezon = true;
+      console.log('[rt] themezon ' + location.href);
       var form = document.createElement('form');
       form.method = 'POST';
       form.action = '/?redirect_to=random';
@@ -355,9 +403,6 @@ const _bypassJs = r'''
       form.appendChild(field);
       document.body.appendChild(form);
       try { form.submit(); } catch (e) {}
-    } else if (next && next.href && !window.__rtNextPage) {
-      window.__rtNextPage = true;
-      location.href = next.href;
     }
 
     var selectors = ['#tp-snp2', 'a.get-link', '#btn6', '#btn-get-link', '#get-link-btn',
@@ -384,9 +429,9 @@ const _bypassJs = r'''
         return;
       }
       var direct = extract();
-      if (direct) { send(direct); return; }
+      if (direct) { console.log('[rt] direct ' + direct); send(direct); return; }
       if (!submitForm('form[name="tp"], form#go-link')) {
-        if (!click('#btn6, a.get-link, button#go-submit, #btn-get-link, #get-link-btn, #wpsafe-generate a, .download-button')) {
+        if (!click('#div-human-verification a, #btn6, a.get-link, button#go-submit, #btn-get-link, #get-link-btn, #wpsafe-generate a, .download-button')) {
           clickByText();
         }
       }

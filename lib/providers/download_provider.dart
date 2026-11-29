@@ -14,6 +14,7 @@ import 'package:retro_toolbox/models/game_model.dart';
 import 'package:retro_toolbox/models/download_model.dart';
 import 'package:retro_toolbox/models/task_queue_model.dart';
 import 'package:retro_toolbox/providers/library_snapshot_provider.dart';
+import 'package:retro_toolbox/services/link_download.dart';
 import 'package:retro_toolbox/services/apk_installer.dart';
 import 'package:retro_toolbox/services/download_service.dart';
 import 'package:retro_toolbox/services/download_staging.dart';
@@ -198,7 +199,7 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
       if (game != null) {
         final dir = _ref.read(settingsProvider.notifier).downloadDirFor(game);
         if (dir.isNotEmpty) {
-          _ref.read(librarySnapshotProvider(dir).notifier).markFileAdded(game.filename);
+          _ref.read(librarySnapshotProvider(dir).notifier).markFileAdded(update.task.filename);
         }
       }
 
@@ -332,29 +333,31 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
     final game = gameState.game;
     final settingsNotifier = _ref.read(settingsProvider.notifier);
     final decompress = settingsNotifier.decompressFor(game);
+    // A shortlink download keeps the file host's extension, not the catalog's.
+    final file = _tasks[taskId]?.filename ?? game.filename;
 
     // An APK is installed, not unpacked or converted: that is the end of it.
-    if (game.filename.toLowerCase().endsWith('.apk') && settingsNotifier.getInstallApks(game.consoleId)) {
-      final path = p.join(settingsNotifier.downloadDirFor(game), game.filename);
+    if (file.toLowerCase().endsWith('.apk') && settingsNotifier.getInstallApks(game.consoleId)) {
+      final path = p.join(settingsNotifier.downloadDirFor(game), file);
       Future.microtask(() => _installApk(game, path));
       return;
     }
 
     // Decompress first when the catalog asks for it; the handler then runs on
     // the extracted files (see ExtractionNotifier._updateCompleted).
-    if (settingsNotifier.shouldUnpack(game) && decompress.matches(game.filename)) {
+    if (settingsNotifier.shouldUnpack(game) && decompress.matches(file)) {
       debugPrint('Auto-extracting for task: $taskId');
       final queueNotifier = _ref.read(taskQueueProvider.notifier);
       Future.microtask(() => queueNotifier.enqueue(taskId, TaskType.extraction, {'taskId': taskId}));
       return;
     }
-    if (decompress != Decompress.none && !decompress.matches(game.filename)) {
-      debugPrint('Skipped ${decompress.name}: ${game.filename} is not that kind of archive');
+    if (decompress != Decompress.none && !decompress.matches(file)) {
+      debugPrint('Skipped ${decompress.name}: $file is not that kind of archive');
     }
 
     final downloadDir = settingsNotifier.downloadDirFor(game);
     final extraction = _ref.read(extractionProvider.notifier);
-    Future.microtask(() => extraction.startGameHandler(taskId, game, [p.join(downloadDir, game.filename)]));
+    Future.microtask(() => extraction.startGameHandler(taskId, game, [p.join(downloadDir, file)]));
   }
 
   bool isTaskDownloadable(String taskId) {
@@ -534,7 +537,7 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
 
   Future<void> executeDownload(Game game, String downloadDir, String group) async {
     final taskId = game.gameId;
-    final fileName = game.filename;
+    var fileName = game.filename;
 
     if (!isTaskDownloadable(taskId)) return;
 
@@ -578,7 +581,7 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
     var url = game.url;
     if (isBuzzheavierUrl) {
       try {
-        url = await _resolveBuzzheavier(game, taskId, headers);
+        url = await _resolveBuzzheavier(game.url, taskId, headers);
         debugPrint('Resolved buzzheavier direct URL for $taskId: $url');
       } catch (e) {
         debugPrint('Buzzheavier resolution failed for $taskId: $e');
@@ -591,6 +594,17 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
       try {
         url = await _resolveShortlink(game.url);
         debugPrint('Resolved ${shortlink.label} direct URL for $taskId: $url');
+        // ShrinkMe chains often end on a Buzzheavier file page, not the file.
+        if (RegExp(r'(^|\.)(buzzheavier\.com|bzzhr\.co)$').hasMatch(Uri.tryParse(url)?.host ?? '')) {
+          url = await _resolveBuzzheavier(url, taskId, const {});
+          debugPrint('Resolved buzzheavier direct URL for $taskId: $url');
+        }
+        // The catalog guesses the extension (an Android entry says .apk); the
+        // file host knows the real one. The base name stays, so the library
+        // still pairs the file with this game.
+        final served = await probeFileName(url) ?? Uri.tryParse(url)?.pathSegments.lastOrNull;
+        final ext = served == null ? '' : p.extension(served);
+        if (ext.isNotEmpty) fileName = '${p.basenameWithoutExtension(game.filename)}$ext';
       } catch (e) {
         debugPrint('Shortlink bypass failed for $taskId: $e');
         return _handleStatusUpdate(
@@ -664,9 +678,9 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
   /// the TLS stack, so plain HTTP never passes the challenge — when it blocks,
   /// the in-app browser runs the htmx call in page context and pops with the
   /// direct (tokened ts.) URL.
-  Future<String> _resolveBuzzheavier(Game game, String taskId, Map<String, String> consoleHeaders) async {
+  Future<String> _resolveBuzzheavier(String pageUrl, String taskId, Map<String, String> consoleHeaders) async {
     try {
-      return await resolveBuzzheavierDirectUrl(game.url, cookieHeader: consoleHeaders['Cookie']);
+      return await resolveBuzzheavierDirectUrl(pageUrl, cookieHeader: consoleHeaders['Cookie']);
     } catch (e) {
       if (!e.toString().contains('Cloudflare challenge')) rethrow;
     }
@@ -675,7 +689,7 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
     if (navigatorKey.currentContext == null) {
       throw Exception('No in-app browser available, try running the app first');
     }
-    final direct = await BuzzheavierVerifyScreen.push(navigatorKey.currentContext!, game.url);
+    final direct = await BuzzheavierVerifyScreen.push(navigatorKey.currentContext!, pageUrl);
     if (direct == null || direct.isEmpty) {
       throw Exception('Cloudflare verification was canceled');
     }
