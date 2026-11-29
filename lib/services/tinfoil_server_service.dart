@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -365,6 +366,15 @@ class TinfoilServerService {
         final v = upstreamRes.headers.value(h);
         if (v != null) req.response.headers.set(h, v);
       }
+      // IA caps each connection at ~1-2 MB/s; its node links are reusable, so a
+      // big span is fetched over several ranged connections and sent in order.
+      Stream<List<int>> body = upstreamRes;
+      final span = preferFastNode ? rangedSpan(upstreamRes) : null;
+      if (span != null && span.$2 - span.$1 + 1 >= _parallelMinBytes) {
+        upstreamRes.listen(null).cancel();
+        debugPrint('proxy parallel ${target.host} bytes=${span.$1}-${span.$2}');
+        body = parallelRangeBody(client, target, headers, span.$1, span.$2);
+      }
       final part = saveTo == null ? null : File('${saveTo.path}.part');
       final encoding = upstreamRes.headers.value(HttpHeaders.contentEncodingHeader);
       final type = upstreamRes.headers.value(HttpHeaders.contentTypeHeader) ?? '';
@@ -388,7 +398,7 @@ class TinfoilServerService {
         }
       }
       if (claimed == null) {
-        await req.response.addStream(upstreamRes.map((chunk) {
+        await req.response.addStream(body.map((chunk) {
           sent += chunk.length;
           return chunk;
         }));
@@ -401,7 +411,7 @@ class TinfoilServerService {
       var written = 0;
       var upstreamDone = false;
       try {
-        await req.response.addStream(upstreamRes.transform(StreamTransformer<List<int>, List<int>>.fromHandlers(
+        await req.response.addStream(body.transform(StreamTransformer<List<int>, List<int>>.fromHandlers(
           handleData: (c, out) {
             sink.add(c);
             written += c.length;
@@ -438,6 +448,67 @@ class TinfoilServerService {
       if (claimed != null) _partsInFlight.remove(claimed);
       transfers.value--;
       client.close();
+    }
+  }
+
+  static const _parallelMinBytes = 32 << 20;
+
+  /// The byte span [res] carries when its server takes ranges: from its
+  /// Content-Range on a 206, the whole length on a 200. Null otherwise.
+  static (int, int)? rangedSpan(HttpClientResponse res) {
+    if (res.headers.value(HttpHeaders.acceptRangesHeader) != 'bytes' && res.statusCode != HttpStatus.partialContent) return null;
+    final encoding = res.headers.value(HttpHeaders.contentEncodingHeader);
+    if (encoding != null && encoding != 'identity') return null;
+    if (res.statusCode == HttpStatus.ok) return res.contentLength > 0 ? (0, res.contentLength - 1) : null;
+    if (res.statusCode != HttpStatus.partialContent) return null;
+    final m = RegExp(r'bytes (\d+)-(\d+)/').firstMatch(res.headers.value(HttpHeaders.contentRangeHeader) ?? '');
+    return m == null ? null : (int.parse(m.group(1)!), int.parse(m.group(2)!));
+  }
+
+  /// Bytes [start]..[end] of [target], fetched in [blockSize] blocks over up to
+  /// [connections] ranged requests at once and emitted in order. Holds at most
+  /// [connections] blocks in memory; each block retries before failing.
+  static Stream<List<int>> parallelRangeBody(HttpClient client, Uri target, Map<String, String> headers, int start, int end,
+      {int connections = 8, int blockSize = 8 << 20}) async* {
+    Future<Uint8List> fetch(int from, int to) async {
+      for (var attempt = 1;; attempt++) {
+        try {
+          final r = await client.getUrl(target);
+          headers.forEach(r.headers.set);
+          r.headers.set(HttpHeaders.rangeHeader, 'bytes=$from-$to');
+          final res = await r.close();
+          if (res.statusCode != HttpStatus.partialContent) {
+            await res.drain<void>().catchError((_) {});
+            throw HttpException('HTTP ${res.statusCode} for bytes=$from-$to');
+          }
+          final b = BytesBuilder(copy: false);
+          await for (final c in res) {
+            b.add(c);
+          }
+          if (b.length != to - from + 1) throw HttpException('short block ${b.length} for bytes=$from-$to');
+          return b.takeBytes();
+        } catch (e) {
+          if (attempt >= 3) rethrow;
+          await Future<void>.delayed(Duration(seconds: attempt * 2));
+        }
+      }
+    }
+
+    final queue = <Future<Uint8List>>[];
+    var next = start;
+    void fill() {
+      while (queue.length < connections && next <= end) {
+        final to = next + blockSize - 1 < end ? next + blockSize - 1 : end;
+        queue.add(fetch(next, to)..ignore());
+        next = to + 1;
+      }
+    }
+
+    fill();
+    while (queue.isNotEmpty) {
+      final block = await queue.removeAt(0);
+      fill();
+      yield block;
     }
   }
 
