@@ -137,7 +137,8 @@ class GameStateManager extends StateNotifier<Map<String, GameState>> {
         status: GameStatus.downloading,
         downloadProgress: progress?.progress ?? 0.0,
         currentProgress: progress?.progress ?? 0.0,
-        networkSpeed: progress?.networkSpeed ?? 0.0,
+        // Older downloader builds report NaN/Infinity while parallel chunks race.
+        networkSpeed: (progress?.networkSpeed ?? 0.0).isFinite ? progress?.networkSpeed ?? 0.0 : 0.0,
         timeRemaining: progress?.timeRemaining ?? Duration.zero,
         expectedBytes: progress?.expectedFileSize ?? current.expectedBytes,
         showProgressBar: true,
