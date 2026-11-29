@@ -36,6 +36,18 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
   bool _done = false;
   String _status = 'Resolvendo o shortlink…';
 
+  static const _challengeHosts = {
+    'challenges.cloudflare.com',
+    'hcaptcha.com',
+    'www.hcaptcha.com',
+    'newassets.hcaptcha.com',
+    'www.google.com',
+    'www.gstatic.com',
+    'recaptcha.google.com',
+  };
+
+  bool _isChallenge(String host) => _challengeHosts.contains(host) || host.endsWith('.hcaptcha.com');
+
   @override
   void dispose() {
     _poll?.cancel();
@@ -46,7 +58,7 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
     final uri = Uri.tryParse(raw.trim());
     if (uri == null || uri.host.isEmpty || (uri.scheme != 'http' && uri.scheme != 'https')) return false;
     final host = uri.host.toLowerCase();
-    return !isShortlinkHost(host) && !looksLikeAdHost(host);
+    return !isShortlinkHost(host) && !looksLikeAdHost(host) && !_isChallenge(host);
   }
 
   void _finish(String raw) {
@@ -61,6 +73,22 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
   void _check(WebUri? uri) {
     final raw = uri?.toString();
     if (raw != null && _acceptable(raw)) _finish(raw);
+  }
+
+  Future<void> _reload() async {
+    setState(() => _status = 'Recarregando…');
+    await _controller?.reload();
+  }
+
+  Future<void> _useCurrent() async {
+    final raw = (await _controller?.getUrl())?.toString();
+    if (raw == null || !_acceptable(raw)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Ainda é um shortlink, captcha ou anúncio.')));
+      }
+      return;
+    }
+    _finish(raw);
   }
 
   void _startPolling() {
@@ -82,6 +110,8 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
       appBar: AppBar(
         title: Text('Bypass — $label'),
         actions: [
+          IconButton(tooltip: 'Recarregar', onPressed: _controller == null ? null : _reload, icon: const Icon(Icons.refresh)),
+          IconButton(tooltip: 'Usar link atual', onPressed: _controller == null ? null : _useCurrent, icon: const Icon(Icons.link)),
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
             child: const Text('Cancelar'),
@@ -110,11 +140,20 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
                       if (args.isNotEmpty && args.first is String) _finish(args.first as String);
                       return null;
                     });
+                controller.addJavaScriptHandler(
+                    handlerName: 'rtShortlinkStatus',
+                    callback: (args) {
+                      if (args.isNotEmpty && args.first == 'captcha' && mounted && !_done) {
+                        setState(() => _status = 'Resolva o captcha na página. Toque em Recarregar se a página travar.');
+                      }
+                      return null;
+                    });
                 setState(() => _status = 'Página carregada — aguardando a verificação…');
                 _startPolling();
               },
               onLoadStop: (controller, url) async {
                 _check(url);
+                if (mounted && !_done) setState(() => _status = 'Página carregada — aguardando a verificação…');
                 // Belt and suspenders for platforms without document-start
                 // scripts: re-running is a no-op when the guard is already set.
                 try {
@@ -126,10 +165,12 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
               },
               onUpdateVisitedHistory: (controller, url, isReload) => _check(url),
               shouldOverrideUrlLoading: (controller, action) async {
+                if (!action.isForMainFrame) return NavigationActionPolicy.ALLOW;
                 final uri = action.request.url;
                 if (uri == null) return NavigationActionPolicy.ALLOW;
                 if (uri.scheme != 'http' && uri.scheme != 'https') return NavigationActionPolicy.CANCEL;
                 final host = uri.host.toLowerCase();
+                if (_isChallenge(host)) return NavigationActionPolicy.ALLOW;
                 if (!isShortlinkHost(host) && !looksLikeAdHost(host)) {
                   _finish(uri.toString());
                   return NavigationActionPolicy.CANCEL;
@@ -267,6 +308,15 @@ const _bypassJs = r'''
     if (token && token.value) return false;
     return !!document.querySelector('#captchaShortlink, .cf-turnstile, .g-recaptcha, .h-captcha');
   }
+  function captchaPresent() {
+    return !!document.querySelector('#captchaShortlink, .cf-turnstile, .g-recaptcha, .h-captcha,'
+      + ' iframe[src*="challenges.cloudflare.com"], iframe[src*="recaptcha"], iframe[src*="hcaptcha"]');
+  }
+  function captchaBlocked() {
+    if (captchaPresent()) return true;
+    var text = (document.body && document.body.innerText || '').toLowerCase();
+    return text.indexOf('captcha') !== -1 && /(fail|incorrect|try again|not passed|verification)/.test(text);
+  }
   function clickByText() {
     var words = ['get link', 'continue', 'proceed', 'click here', 'visit link', 'open link',
                  'access link', 'generate link', 'get download', 'download now', 'free download',
@@ -348,6 +398,13 @@ const _bypassJs = r'''
   }
   function tick() {
     try {
+      if (captchaBlocked()) {
+        if (!window.__rtSaidCaptcha) {
+          window.__rtSaidCaptcha = true;
+          try { window.flutter_inappwebview.callHandler('rtShortlinkStatus', 'captcha'); } catch (e) {}
+        }
+        return;
+      }
       var direct = extract();
       if (direct) { send(direct); return; }
       if (!submitForm('form[name="tp"], form#go-link')) {
@@ -358,20 +415,11 @@ const _bypassJs = r'''
     } catch (e) {}
   }
 
-  // Countdown pages often gate the button behind a multi-second timer. Leave
-  // short timers alone so page logic keeps working.
-  var nativeTimeout = window.setTimeout;
-  try {
-    window.setTimeout = function (fn, ms) {
-      return nativeTimeout(fn, typeof ms === 'number' && ms > 3000 ? 1000 : ms);
-    };
-  } catch (e) {}
-
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', tick);
   } else {
     tick();
   }
-  nativeTimeout(function run() { tick(); nativeTimeout(run, 800); }, 500);
+  window.setTimeout(function run() { tick(); window.setTimeout(run, 800); }, 500);
 })();
 ''';
