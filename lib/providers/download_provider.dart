@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:retro_toolbox/providers/extraction_provider.dart';
 import 'package:retro_toolbox/widgets/download/buzzheavier_verify_screen.dart';
+import 'package:retro_toolbox/widgets/download/link_resolve_screen.dart';
 import 'package:retro_toolbox/models/game_handler.dart';
 import 'package:retro_toolbox/models/game_model.dart';
 import 'package:retro_toolbox/models/download_model.dart';
@@ -567,6 +568,23 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
       headers.clear();
     }
 
+    // Catalogs whose links may be landing pages instead of files (resolve_in_browser).
+    // Only when the URL really answers with a page: the user reaches the file in
+    // the in-app browser and the app downloads what that page starts.
+    if (!isBuzzheavierUrl && (console?.resolveInBrowser ?? false) && !await servesAFile(url, headers)) {
+      debugPrint('Link is a page, opening the in-app browser for $taskId');
+      final direct = await _resolveInBrowser(url, fileName);
+      if (direct == null || direct.isEmpty) {
+        return _handleStatusUpdate(
+          TaskStatusUpdate(DownloadTask(taskId: taskId, url: game.url), TaskStatus.failed),
+          direct == null ? 'No in-app browser available, try running the app first' : 'Canceled in the browser',
+        );
+      }
+      url = direct;
+      // The page's own host issued that link; console headers don't belong on it.
+      headers.clear();
+    }
+
     final downloadTask = downloadService.createDownloadTask(
       taskId: taskId,
       url: url,
@@ -587,6 +605,16 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
   }
 
   bool _iaLoginDialogOpen = false;
+
+  /// Opens [url] in the in-app browser so the user can get past whatever
+  /// stands between them and the file, and returns the URL of the download
+  /// that page starts. Null when there is no browser to open; the empty
+  /// string when the user backed out.
+  Future<String?> _resolveInBrowser(String url, String fileName) async {
+    final context = navigatorKey.currentContext;
+    if (context == null) return null;
+    return await LinkResolveScreen.push(context, url, fileName) ?? '';
+  }
 
   /// Resolves a buzzheavier link to its direct URL. Cloudflare fingerprints
   /// the TLS stack, so plain HTTP never passes the challenge — when it blocks,

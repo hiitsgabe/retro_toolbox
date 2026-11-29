@@ -27,6 +27,11 @@ class Console {
   final bool shouldFilterUsa;
   final String? usaRegex;
   final bool ignoreExtensionFiltering;
+  /// Links in this catalog may be landing pages behind a human gate instead of
+  /// files. When a download's URL answers with a page, the in-app browser opens
+  /// so the user can reach the file themselves; the download it starts is the
+  /// one enqueued.
+  final bool resolveInBrowser;
   final String? downloadUrl;
   /// Run over each game's part of the feed; every match is one update
   /// (named groups label, size, url or id).
@@ -67,6 +72,7 @@ class Console {
     this.shouldFilterUsa = true,
     this.usaRegex,
     this.ignoreExtensionFiltering = false,
+    this.resolveInBrowser = false,
     this.downloadUrl,
     this.updateRegex,
     this.updateDownloadUrl,
@@ -176,6 +182,7 @@ class Console {
       shouldFilterUsa: json['should_filter_usa'] as bool? ?? true,
       usaRegex: json['usa_regex'] as String?,
       ignoreExtensionFiltering: json['ignore_extension_filtering'] as bool? ?? false,
+      resolveInBrowser: json['resolve_in_browser'] as bool? ?? false,
       downloadUrl: json['download_url'] as String?,
       updateRegex: json['update_regex'] as String?,
       updateDownloadUrl: json['update_download_url'] as String?,
@@ -212,6 +219,7 @@ class Console {
       'should_filter_usa': shouldFilterUsa,
       if (usaRegex != null) 'usa_regex': usaRegex,
       'ignore_extension_filtering': ignoreExtensionFiltering,
+      'resolve_in_browser': resolveInBrowser,
       if (downloadUrl != null) 'download_url': downloadUrl,
       if (updateRegex != null) 'update_regex': updateRegex,
       if (updateDownloadUrl != null) 'update_download_url': updateDownloadUrl,

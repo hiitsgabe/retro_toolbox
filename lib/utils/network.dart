@@ -34,6 +34,36 @@ Future<String> resolveRedirects(String url, Map<String, String> headers, {int ma
   }
 }
 
+/// Whether [url] answers with a file rather than a web page.
+///
+/// A gated link — an ad wall, a human check, a file host's own landing page —
+/// answers with HTML, and downloading it would save the page. Judged by the
+/// last response after redirects: an attachment disposition, or any content
+/// type that is not HTML. A link a plain client cannot reach at all counts as
+/// a page, so the caller can let a browser try it.
+Future<bool> servesAFile(String url, [Map<String, String>? headers]) async {
+  final client = HttpClient();
+  client.connectionTimeout = const Duration(seconds: 30);
+  try {
+    final request = await client.getUrl(Uri.parse(url));
+    request.followRedirects = true;
+    headers?.forEach(request.headers.set);
+    // One byte is enough to read the headers without pulling the file.
+    request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+    final response = await request.close();
+    await response.drain<void>();
+    if (response.statusCode >= 400) return false;
+    final disposition = (response.headers.value('content-disposition') ?? '').toLowerCase();
+    if (disposition.contains('attachment') || disposition.contains('filename')) return true;
+    final type = response.headers.contentType?.mimeType.toLowerCase() ?? '';
+    return !(type.startsWith('text/html') || type.startsWith('application/xhtml'));
+  } on Exception {
+    return false;
+  } finally {
+    client.close();
+  }
+}
+
 /// Resolves a buzzheavier.com file link to its direct download URL. Verified
 /// flow (htmx site, behind Cloudflare):
 ///   1. GET the file page — HTML with a hx-get button to the download
