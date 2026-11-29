@@ -48,8 +48,7 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
   /// Swapped in tests: installing is the one step with no undo.
   final ApkInstaller installer;
 
-  DownloadNotifier(this._ref, this.catalogNotifier, this.gameStateManager, {this.installer = const ApkInstaller()})
-      : super(const DownloadState()) {
+  DownloadNotifier(this._ref, this.catalogNotifier, this.gameStateManager, {this.installer = const ApkInstaller()}) : super(const DownloadState()) {
     _initialize();
   }
 
@@ -614,8 +613,9 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
 
     // Catalogs whose links may be landing pages instead of files (resolve_in_browser).
     // Only when the URL really answers with a page: the user reaches the file in
-    // the in-app browser and the app downloads what that page starts.
-    if (!isBuzzheavierUrl && (console?.resolveInBrowser ?? false) && !await servesAFile(url, headers)) {
+    // the in-app browser and the app downloads what that page starts. A URL
+    // returned by the shortlink bypass already came from a real download start.
+    if (!isBuzzheavierUrl && shortlink == null && (console?.resolveInBrowser ?? false) && !await servesAFile(url, headers)) {
       debugPrint('Link is a page, opening the in-app browser for $taskId');
       final direct = await _resolveInBrowser(url, fileName);
       if (direct == null || direct.isEmpty) {

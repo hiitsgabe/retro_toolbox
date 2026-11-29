@@ -4,7 +4,6 @@ import 'dart:collection';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:retro_toolbox/services/shortlink_detector.dart';
-import 'package:retro_toolbox/utils/network.dart';
 
 /// Full-screen browser that resolves an ad-gated shortlink to its final URL.
 ///
@@ -68,18 +67,6 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
     if (!_acceptable(url)) return;
     _done = true;
     if (mounted) Navigator.of(context).pop(url);
-  }
-
-  /// A host that is not a shortener can still be an intermediate landing page
-  /// (`werefilledwit.org` answers HTML with a JS redirect to the next hop).
-  /// Only finish when the URL itself is a file.
-  Future<bool> _isFile(String raw) async {
-    if (!_acceptable(raw)) return false;
-    try {
-      return await servesAFile(raw).timeout(const Duration(seconds: 8));
-    } catch (_) {
-      return false;
-    }
   }
 
   Future<void> _reload() async {
@@ -169,8 +156,6 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
                 } catch (e) {
                   debugPrint('Shortlink bypass injection failed: $e');
                 }
-                final raw = url?.toString();
-                if (raw != null && await _isFile(raw)) _finish(raw);
               },
               onDownloadStartRequest: (controller, request) {
                 final raw = request.url.toString();
