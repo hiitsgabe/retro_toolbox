@@ -1,0 +1,14 @@
+back = f4
+start = f5
+a = enter
+b = esc
+x = f2
+y = f3
+up = up
+down = down
+left = left
+right = right
+l1 = pageup
+r1 = pagedown
+l2 = home
+r2 = end

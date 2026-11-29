@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- In-app updater: the downloaded APK sits in the app cache.
+     Game APKs: wherever the user put their downloads, which is under
+     /storage/. The provider is not exported and every URI is granted one
+     call at a time, as the launcher's own provider already does for ROMs. -->
+<paths>
+    <cache-path name="updates" path="updates/" />
+    <root-path name="downloads" path="/storage/" />
+</paths>

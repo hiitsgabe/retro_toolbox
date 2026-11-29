@@ -1,0 +1,105 @@
+name: retro_toolbox
+description: Retro Toolbox
+publish_to: none
+version: 0.8.8+88
+
+environment:
+  flutter: ">=3.35.7"
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  path_provider: ^2.1.5
+  file_picker: ^10.3.3
+  background_downloader:
+    git:
+      url: https://github.com/hiitsgabe/background_downloader.git
+      ref: direct-destination
+  flutter_riverpod: ^2.6.1
+  json_annotation: ^4.9.0
+  path: ^1.9.1
+  url_launcher: ^6.3.2
+  shared_preferences: ^2.5.3
+  # Save sync keeps its state in its own Android preferences file, which the backup rules exclude.
+  shared_preferences_android: ^2.4.10
+  flutter_svg: ^2.0.10+1
+  permission_handler: ^12.0.1
+  archive: ^4.0.7
+  rar: ^0.3.0
+  qr_flutter: ^4.1.0
+  serious_python: ^4.5.1
+  flutter_archive: ^6.0.3
+  flutter_foreground_task: ^9.1.0
+  package_info_plus: ^9.0.0
+  cached_network_image: ^3.4.1
+  rapidfuzz: ^0.1.1
+  photo_view: ^0.15.0
+  disk_space_2: ^1.0.11
+  # Vendored with a socket-reader fix: see third_party/smb_connect/RETRO_TOOLBOX_CHANGES.md
+  smb_connect:
+    path: third_party/smb_connect
+  # Vendored with a reply-polling fix: see third_party/ftpconnect/RETRO_TOOLBOX_CHANGES.md
+  ftpconnect:
+    path: third_party/ftpconnect
+  ftp_server: ^2.3.2
+  crypto: ^3.0.7
+  # In-app browser for Cloudflare verification of buzzheavier downloads
+  flutter_inappwebview: ^6.1.5
+  google_sign_in: ^7.2.0
+  google_sign_in_platform_interface: ^3.1.0
+  xml: ^6.5.0
+  mesh_gradient: ^1.3.8
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  path_provider_platform_interface: ^2.1.2
+  plugin_platform_interface: ^2.1.8
+  shared_preferences_platform_interface: ^2.4.1
+  build_runner: ^2.10.1
+  json_serializable: ^6.11.1
+
+flutter:
+  uses-material-design: true
+  shaders:
+    - shaders/paint_swirl.frag
+  assets:
+    - assets/catalog/
+    - assets/icon.png
+    - assets/boxarts/
+    - assets/console_art/
+    - assets/sport_art/
+    # Launch presets: the seed the app falls back on, and the same file it
+    # downloads from main (lib/services/launcher/launch_preset_store.dart).
+    - launch_presets/launch_presets.json
+    # chdman binaries are per-platform. Each <os> folder ships the binary plus
+    # any sibling libs, listed in its manifest.txt. See assets/chdman/README.md.
+    - assets/chdman/
+    - assets/chdman/macos/
+    - assets/chdman/linux/
+    - assets/chdman/windows/
+  fonts:
+    - family: ChakraPetch
+      fonts:
+        - asset: assets/fonts/ChakraPetch-Regular.ttf
+        - asset: assets/fonts/ChakraPetch-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/ChakraPetch-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/ChakraPetch-Bold.ttf
+          weight: 700
+    # OFL, licences next to the files.
+    - family: SairaCondensed
+      fonts:
+        - asset: assets/fonts/SairaCondensed-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/SairaCondensed-Bold.ttf
+          weight: 700
+    - family: AtkinsonHyperlegible
+      fonts:
+        - asset: assets/fonts/AtkinsonHyperlegible-Regular.ttf
+        - asset: assets/fonts/AtkinsonHyperlegible-Bold.ttf
+          weight: 700

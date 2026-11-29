@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "silksong",
+  "name": "Hollow Knight: Silksong",
+  "status": "draft",
+  "packages": [
+    "com.game.silksong",
+    "com.jakobkhansen.silksong"
+  ],
+  "locations": [
+    {
+      "area": "androidData",
+      "root": "files/default"
+    }
+  ],
+  "unit": "all",
+  "include": [
+    "user*.dat",
+    "shared.dat"
+  ],
+  "deviceLocal": [
+    "user*_*.dat",
+    "*.bak*",
+    "Restore_Points*/**"
+  ],
+  "nativeCloud": null
+}

@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "id": "eden",
+  "name": "Eden",
+  "status": "draft",
+  "packages": ["dev.eden.eden_emulator", "dev.igawa6.edenduo"],
+  "locations": [{ "area": "androidData", "root": "files/nand/user/save/0000000000000000/*[!0]*" }],
+  "unit": "folder",
+  "include": ["*/**"],
+  "nativeCloud": null
+}

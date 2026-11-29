@@ -1,0 +1,925 @@
+name: Build and Release
+
+on:
+  workflow_dispatch:
+    branches:
+      - main
+
+env:
+  FLUTTER_VERSION: "3.47.2"
+  FLUTTER_CHANNEL: "stable"
+  SERIOUS_PYTHON_APP: ${{ github.workspace }}/build/serious_python_app
+  SERIOUS_PYTHON_SITE_PACKAGES: ${{ github.workspace }}/build/site-packages
+  LINUX_APT_PKGS: clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libarchive-dev
+
+jobs:
+  resolve-version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.resolve.outputs.VERSION }}
+      version_name: ${{ steps.resolve.outputs.VERSION_NAME }}
+      build_number: ${{ steps.resolve.outputs.BUILD_NUMBER }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve and bump version
+        id: resolve
+        run: |
+          CURRENT=$(grep '^version:' pubspec.yaml | sed 's/version: //')
+          VERSION_NAME=$(echo "$CURRENT" | cut -d'+' -f1)
+          BUILD_NUMBER=$(echo "$CURRENT" | cut -d'+' -f2)
+
+          IFS='.' read -r VMAJOR VMINOR VPATCH <<< "$VERSION_NAME"
+          VPATCH=$((VPATCH + 1))
+          if [ "$VPATCH" -gt 9 ]; then
+            VPATCH=0
+            VMINOR=$((VMINOR + 1))
+            if [ "$VMINOR" -gt 9 ]; then
+              VMINOR=0
+              VMAJOR=$((VMAJOR + 1))
+            fi
+          fi
+
+          NEW_VERSION_NAME="${VMAJOR}.${VMINOR}.${VPATCH}"
+          NEW_BUILD_NUMBER=$((BUILD_NUMBER + 1))
+          NEW_VERSION="${NEW_VERSION_NAME}+${NEW_BUILD_NUMBER}"
+          TAG="v${NEW_VERSION_NAME}"
+
+          sed -i "s/^version: .*/version: ${NEW_VERSION}/" pubspec.yaml
+
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add pubspec.yaml
+          git commit -m "chore: bump version to ${NEW_VERSION}"
+          git push origin main
+          git tag "$TAG"
+          git push origin "$TAG"
+
+          echo "VERSION=$TAG" >> $GITHUB_OUTPUT
+          echo "VERSION_NAME=$NEW_VERSION_NAME" >> $GITHUB_OUTPUT
+          echo "BUILD_NUMBER=$NEW_BUILD_NUMBER" >> $GITHUB_OUTPUT
+
+  download-catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download catalog
+        run: |
+          mkdir -p assets/catalog
+          if [ -n "${{ secrets.EXAMPLE_DATA_URL }}" ]; then
+            curl -L -o assets/catalog/consoles.json "${{ secrets.EXAMPLE_DATA_URL }}"
+            echo "Catalog downloaded successfully"
+          else
+            echo "No EXAMPLE_DATA_URL secret set — skipping catalog bundle"
+            echo '[]' > assets/catalog/consoles.json
+          fi
+
+      - name: Upload catalog artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog
+          path: assets/catalog/consoles.json
+          retention-days: 1
+
+  build-android:
+    needs: [resolve-version, download-catalog]
+    runs-on: ubuntu-latest
+    env:
+      # Web OAuth client id for Save Sync's Google Drive hub (docs/google-cloud.md).
+      # Empty in forks: the app then hides Google Drive and offers a folder hub.
+      GDRIVE_SERVER_CLIENT_ID: ${{ secrets.GDRIVE_SERVER_CLIENT_ID }}
+    steps:
+      # Check out the tag created by resolve-version — the plain github.sha is
+      # the pre-bump commit, which would build with the previous version.
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-version.outputs.version }}
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      # Only write key.properties when the keystore secrets are actually set.
+      # Previously this ran unconditionally: KEY_STORE_PATH was empty, so the
+      # redirect target became `android/` and the job died with
+      # "android/: Is a directory". Without key.properties,
+      # android/app/build.gradle.kts falls back to the debug signing config, so
+      # an installable APK still comes out.
+      - name: Apply keystore
+        env:
+          KEYSTORE64: ${{ secrets.KEYSTORE64 }}
+          KEY_STORE_PATH: ${{ secrets.KEY_STORE_PATH }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE64" ] || [ -z "$KEY_STORE_PATH" ]; then
+            echo "::warning::KEYSTORE64/KEY_STORE_PATH not set — building with debug signing."
+            exit 0
+          fi
+          {
+            echo "storeFile=$KEY_STORE_PATH"
+            echo "password=$KEY_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+          } > ./android/key.properties
+          echo "$KEYSTORE64" | base64 --decode > "android/$KEY_STORE_PATH"
+          echo "Release signing: using the configured keystore."
+
+      - name: Download catalog
+        uses: actions/download-artifact@v4
+        with:
+          name: catalog
+          path: assets/catalog/
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Package Python app for Android
+        run: dart run serious_python:main package python_app/ -p Android -r zstandard -r pycryptodome -r "retro-roster-patcher[images]>=0.9.11"
+
+      - name: Verify Python bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            if [ -e "$1/$2" ]; then
+              echo "  ok    $2"
+            else
+              echo "::error::$2 is missing from $1 — the Python bundle did not build"
+              fail=1
+            fi
+          }
+          echo "App staging ($SERIOUS_PYTHON_APP):"
+          check "$SERIOUS_PYTHON_APP" main.py
+          check "$SERIOUS_PYTHON_APP" nsz
+          check "$SERIOUS_PYTHON_APP" pyaes
+          check "$SERIOUS_PYTHON_APP" certifi
+          # Unlike the desktop targets, the Android packager pip-installs once
+          # per ABI into $SERIOUS_PYTHON_SITE_PACKAGES/<abi> (see the `Android`
+          # entry in serious_python's package_command.dart `platforms` map), so
+          # there is nothing at the site-packages root to check.
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            echo "Site packages ($abi):"
+            check "$SERIOUS_PYTHON_SITE_PACKAGES/$abi" zstandard
+            check "$SERIOUS_PYTHON_SITE_PACKAGES/$abi" Crypto
+            check "$SERIOUS_PYTHON_SITE_PACKAGES/$abi" retro_roster_patcher
+          done
+          exit $fail
+
+      # Android runs chdman from jniLibs, so the desktop chdman assets are dead
+      # weight in the APK — strip them, leaving a placeholder so the declared
+      # asset dirs stay valid.
+      - name: Trim foreign chdman assets
+        run: |
+          for os in macos linux windows; do rm -f assets/chdman/$os/*; : > assets/chdman/$os/.gitkeep; done
+
+      - name: Check the Google client id
+        run: |
+          if [ -z "$GDRIVE_SERVER_CLIENT_ID" ]; then
+            echo "::warning::GDRIVE_SERVER_CLIENT_ID not set: Save Sync offers only the folder hub in this build."
+          fi
+
+      # Flavors (android/app/build.gradle): "direct" for the APKs people
+      # install themselves, "play" for the Play Store bundle. Only the APKs
+      # are built here: the bundle Play receives is the one EAS builds in the
+      # play-store job, so building a second one here would ship nowhere.
+      - name: Build Android APKs (split ABI)
+        run: flutter build apk --release --split-per-abi --flavor direct --dart-define=GDRIVE_SERVER_CLIENT_ID="$GDRIVE_SERVER_CLIENT_ID"
+
+      - name: Build Android universal APK
+        run: flutter build apk --release --flavor direct --dart-define=GDRIVE_SERVER_CLIENT_ID="$GDRIVE_SERVER_CLIENT_ID"
+
+      - name: Rename artifacts
+        run: |
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-direct-release.apk retro_toolbox_arm64.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-direct-release.apk retro_toolbox_arm32.apk
+          cp build/app/outputs/flutter-apk/app-direct-release.apk retro_toolbox_universal.apk
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: |
+            retro_toolbox_arm64.apk
+            retro_toolbox_arm32.apk
+            retro_toolbox_universal.apk
+          retention-days: 30
+
+  build-macos:
+    needs: [resolve-version, download-catalog]
+    # One runner pool per arch: both on macos-15 (arm64) meant an arm64
+    # capacity shortage ("job was not acquired by Runner") lost both DMGs.
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+    steps:
+      # Check out the tag created by resolve-version — the plain github.sha is
+      # the pre-bump commit, which would build with the previous version.
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-version.outputs.version }}
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Download catalog
+        uses: actions/download-artifact@v4
+        with:
+          name: catalog
+          path: assets/catalog/
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Package Python app for macOS
+        run: dart run serious_python:main package python_app/ -p Darwin -r zstandard -r pycryptodome -r "retro-roster-patcher[images]>=0.9.11"
+
+      - name: Verify Python bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            if [ -e "$1/$2" ]; then
+              echo "  ok    $2"
+            else
+              echo "::error::$2 is missing from $1 — the Python bundle did not build"
+              fail=1
+            fi
+          }
+          echo "App staging ($SERIOUS_PYTHON_APP):"
+          check "$SERIOUS_PYTHON_APP" main.py
+          check "$SERIOUS_PYTHON_APP" nsz
+          check "$SERIOUS_PYTHON_APP" pyaes
+          check "$SERIOUS_PYTHON_APP" certifi
+          echo "Site packages ($SERIOUS_PYTHON_SITE_PACKAGES):"
+          check "$SERIOUS_PYTHON_SITE_PACKAGES" zstandard
+          check "$SERIOUS_PYTHON_SITE_PACKAGES" Crypto
+          exit $fail
+
+      - name: Install CocoaPods
+        run: cd macos && pod install
+
+      - name: Trim foreign chdman assets
+        run: |
+          for os in linux windows; do rm -f assets/chdman/$os/*; : > assets/chdman/$os/.gitkeep; done
+
+      - name: Build macOS (${{ matrix.arch }})
+        run: |
+          export SP_NATIVE_SET="$(cat build/.serious_python_spm_key)"
+          if [ "${{ matrix.arch }}" == "arm64" ]; then
+            flutter build macos --release --dart-define=FLUTTER_TARGET_PLATFORM=darwin-arm64
+          else
+            flutter build macos --release --dart-define=FLUTTER_TARGET_PLATFORM=darwin-x64
+          fi
+
+      # PRODUCT_NAME is $(TARGET_NAME) in the Xcode project, so the build emits
+      # Runner.app, not "Retro Toolbox.app". Resolve whatever was produced and
+      # give it the display name inside the DMG.
+      - name: Create DMG (${{ matrix.arch }})
+        run: |
+          set -euo pipefail
+          APP=$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' | head -1)
+          if [ -z "$APP" ]; then
+            echo "::error::no .app was produced in build/macos/Build/Products/Release"
+            ls -la build/macos/Build/Products/Release || true
+            exit 1
+          fi
+          echo "Packaging $APP"
+          mkdir -p dmg_contents
+          cp -R "$APP" "dmg_contents/Retro Toolbox.app"
+          hdiutil create -volname "Retro Toolbox ${{ matrix.arch }}" \
+            -srcfolder dmg_contents \
+            -ov -format UDZO \
+            "retro_toolbox_macos_${{ matrix.arch }}.dmg"
+
+      - name: Upload DMG (${{ matrix.arch }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmg-${{ matrix.arch }}
+          path: retro_toolbox_macos_${{ matrix.arch }}.dmg
+          retention-days: 30
+
+  build-linux:
+    needs: [resolve-version, download-catalog]
+    # Pinned: ubuntu-latest's newer toolchain marks the launcher x86-64-v3
+    # (AVX2) and bundles a libarchive that needs libxml2.so.16, so the build
+    # would not start on Ubuntu 24.04 or older CPUs.
+    runs-on: ubuntu-24.04
+    # A crawling apt mirror has held this job (and so the release) for 30+
+    # minutes; the whole build takes about 4. The apt cache keeps that off
+    # most runs, and this is the backstop.
+    timeout-minutes: 20
+    steps:
+      # Check out the tag created by resolve-version — the plain github.sha is
+      # the pre-bump commit, which would build with the previous version.
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-version.outputs.version }}
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      # The .debs are cached so a release does not hinge on the Ubuntu mirror,
+      # which has crawled at 50 kB/s and run this job into its timeout. The
+      # key carries the runner image version: the debs must match what the
+      # image already has installed.
+      - name: Apt cache key
+        id: apt-key
+        env:
+          PKGS: ${{ env.LINUX_APT_PKGS }}
+        run: echo "key=apt-$ImageOS-$ImageVersion-$(echo "$PKGS" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore apt packages
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/apt-debs
+          key: ${{ steps.apt-key.outputs.key }}
+
+      - name: Install Linux build dependencies
+        env:
+          PKGS: ${{ env.LINUX_APT_PKGS }}
+          HIT: ${{ steps.apt-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          DEBS="$RUNNER_TEMP/apt-debs"
+          install_debs() { local d=("$DEBS"/*.deb); [ ${#d[@]} -eq 0 ] || sudo dpkg -i "${d[@]}"; }
+          # man-db's trigger can take minutes on the runner; nothing here needs man pages.
+          echo 'set man-db/auto-update false' | sudo debconf-communicate >/dev/null || true
+          sudo rm -f /var/lib/man-db/auto-update
+          if [ "$HIT" = true ] && install_debs; then
+            echo "Installed the cached packages"
+            exit 0
+          fi
+          rm -rf "$DEBS"; mkdir -p "$DEBS/partial"
+          sudo apt-get update -o Acquire::Retries=3
+          # shellcheck disable=SC2086
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --download-only \
+            -o Acquire::Retries=3 -o Dir::Cache::archives="$DEBS" $PKGS
+          sudo chown -R "$USER" "$DEBS"
+          rm -rf "$DEBS/partial" "$DEBS/lock"
+          # Same install path as a cache hit, so a hit is never the first time it runs.
+          install_debs
+
+      - name: Save apt packages
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/apt-debs
+          key: ${{ steps.apt-key.outputs.key }}
+
+      - name: Download catalog
+        uses: actions/download-artifact@v4
+        with:
+          name: catalog
+          path: assets/catalog/
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Package Python app for Linux
+        run: dart run serious_python:main package python_app/ -p Linux -r zstandard -r pycryptodome -r "retro-roster-patcher[images]>=0.9.11"
+
+      - name: Verify Python bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            if [ -e "$1/$2" ]; then
+              echo "  ok    $2"
+            else
+              echo "::error::$2 is missing from $1 — the Python bundle did not build"
+              fail=1
+            fi
+          }
+          echo "App staging ($SERIOUS_PYTHON_APP):"
+          check "$SERIOUS_PYTHON_APP" main.py
+          check "$SERIOUS_PYTHON_APP" nsz
+          check "$SERIOUS_PYTHON_APP" pyaes
+          check "$SERIOUS_PYTHON_APP" certifi
+          echo "Site packages ($SERIOUS_PYTHON_SITE_PACKAGES):"
+          check "$SERIOUS_PYTHON_SITE_PACKAGES" zstandard
+          check "$SERIOUS_PYTHON_SITE_PACKAGES" Crypto
+          exit $fail
+
+      - name: Enable Linux desktop
+        run: flutter config --enable-linux-desktop
+
+      # chdman is committed (tool/build_chdman_linux.sh): a static build that
+      # needs only glibc. The distro mame-tools one linked SDL2, and installing
+      # it pulled 119 MB of Qt/X11/audio packages from the mirror on every run.
+      - name: Check chdman (Linux)
+        run: |
+          set -euo pipefail
+          CH=assets/chdman/linux/chdman
+          [ -x "$CH" ] || { echo "::error::$CH missing, run tool/build_chdman_linux.sh"; exit 1; }
+          [ "$(head -1 assets/chdman/linux/manifest.txt)" = chdman ] || { echo "::error::assets/chdman/linux/manifest.txt must list chdman first"; exit 1; }
+          # Round-trip a small DVD image: proves it runs here and writes CHDs
+          # that verify (a missing LSB_FIRST once made every SHA1 wrong).
+          T="$RUNNER_TEMP/chdcheck"; mkdir -p "$T"
+          head -c 4194304 /dev/urandom > "$T/in.iso"
+          "$CH" createdvd -i "$T/in.iso" -o "$T/t.chd" >/dev/null
+          "$CH" verify -i "$T/t.chd" | tail -1
+          "$CH" extractdvd -i "$T/t.chd" -o "$T/out.iso" >/dev/null
+          cmp "$T/in.iso" "$T/out.iso"
+          # Drop the other platforms' chdman assets: dead weight in a Linux build.
+          for os in macos windows; do rm -f assets/chdman/$os/*; : > assets/chdman/$os/.gitkeep; done
+
+      - name: Build Linux (x64)
+        run: flutter build linux --release
+
+      # The rar plugin ships no Linux build: compile its libarchive-backed C
+      # source into the bundle's lib/ with libarchive beside it ($ORIGIN);
+      # libarchive's own deps come from the OS.
+      - name: Build librar_native
+        run: |
+          set -euo pipefail
+          LIB=build/linux/x64/release/bundle/lib
+          RAR=$(python3 -c "import json; print(next(p['rootUri'] for p in json.load(open('.dart_tool/package_config.json'))['packages'] if p['name']=='rar').removeprefix('file://'))")
+          # Refuse "../" entries: the plugin's flags allow writing outside the
+          # destination, and handheld firmwares run apps as root.
+          cp "$RAR/src/rar_native.c" "$RUNNER_TEMP/rar_native.c"
+          sed -i 's/ARCHIVE_EXTRACT_TIME | ARCHIVE_EXTRACT_PERM/ARCHIVE_EXTRACT_SECURE_NODOTDOT | ARCHIVE_EXTRACT_TIME | ARCHIVE_EXTRACT_PERM/' "$RUNNER_TEMP/rar_native.c"
+          grep -q 'ARCHIVE_EXTRACT_SECURE_NODOTDOT' "$RUNNER_TEMP/rar_native.c" || { echo "::error::could not harden rar_native.c extract flags"; exit 1; }
+          gcc -O2 -shared -fPIC -Wl,-soname,librar_native.so -Wl,-rpath,'$ORIGIN' \
+            "$RUNNER_TEMP/rar_native.c" -I"$RAR/src" -larchive -o "$LIB/librar_native.so"
+          cp -L "$(ldd "$LIB/librar_native.so" | awk '/libarchive\.so/{print $3}')" "$LIB/libarchive.so.13"
+          ldd "$LIB/librar_native.so"
+
+      - name: Test RAR extraction
+        run: RAR_NATIVE_LIB="$PWD/build/linux/x64/release/bundle/lib/librar_native.so" flutter test test/archive_extract_test.dart
+
+      # The bundle is relocatable but not self-describing, so the interpreter
+      # and site-packages must travel with it — assert they did before shipping.
+      - name: Verify Linux bundle
+        run: |
+          set -euo pipefail
+          BUNDLE=build/linux/x64/release/bundle
+          for p in retro_toolbox lib/librar_native.so lib/libarchive.so.13 app/main.py app/nsz site-packages/zstandard site-packages/Crypto; do
+            if [ ! -e "$BUNDLE/$p" ]; then
+              echo "::error::$p missing from the Linux bundle"
+              exit 1
+            fi
+            echo "  ok    $p"
+          done
+
+      - name: Create tarball
+        run: tar -czf retro_toolbox_linux_x64.tar.gz -C build/linux/x64/release/bundle .
+
+      - name: Upload Linux tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-tarball
+          path: retro_toolbox_linux_x64.tar.gz
+          retention-days: 30
+
+  build-windows:
+    needs: [resolve-version, download-catalog]
+    # windows-latest now resolves to windows-2025-vs2026, which ships Visual
+    # Studio 2026. Flutter 3.35.7 only knows VS 16/17, fails to detect it, and
+    # falls back to the "Visual Studio 16 2019" CMake generator — which then
+    # errors with "could not find any instance of Visual Studio". Pin to the
+    # VS 2022 image until the pinned Flutter version understands VS 2026.
+    runs-on: windows-2022
+    steps:
+      # Check out the tag created by resolve-version — the plain github.sha is
+      # the pre-bump commit, which would build with the previous version.
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-version.outputs.version }}
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Download catalog
+        uses: actions/download-artifact@v4
+        with:
+          name: catalog
+          path: assets/catalog/
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Package Python app for Windows
+        run: dart run serious_python:main package python_app/ -p Windows -r zstandard -r pycryptodome -r "retro-roster-patcher[images]>=0.9.11"
+
+      - name: Verify Python bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail=0
+          check() {
+            if [ -e "$1/$2" ]; then
+              echo "  ok    $2"
+            else
+              echo "::error::$2 is missing from $1 — the Python bundle did not build"
+              fail=1
+            fi
+          }
+          echo "App staging ($SERIOUS_PYTHON_APP):"
+          check "$SERIOUS_PYTHON_APP" main.py
+          check "$SERIOUS_PYTHON_APP" nsz
+          check "$SERIOUS_PYTHON_APP" pyaes
+          check "$SERIOUS_PYTHON_APP" certifi
+          echo "Site packages ($SERIOUS_PYTHON_SITE_PACKAGES):"
+          check "$SERIOUS_PYTHON_SITE_PACKAGES" zstandard
+          check "$SERIOUS_PYTHON_SITE_PACKAGES" Crypto
+          exit $fail
+
+      - name: Enable Windows desktop
+        run: flutter config --enable-windows-desktop
+
+      # Bundle chdman (MAME tools, BSD-3) so the CHD Converter works without a
+      # system install. Sourced from the MAME Chocolatey package; the exe is
+      # copied with any DLLs sitting next to it.
+      - name: Prepare chdman (Windows)
+        shell: pwsh
+        run: |
+          choco install mame -y --no-progress
+          $exe = Get-ChildItem -Path 'C:\ProgramData\chocolatey','C:\Program Files' -Recurse -Filter chdman.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $exe) { Write-Error 'chdman.exe not found after installing mame'; exit 1 }
+          Write-Host "chdman: $($exe.FullName)"
+          $dest = 'assets/chdman/windows'
+          Remove-Item "$dest/.gitkeep" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item $exe.FullName "$dest/chdman.exe"
+          # chdman.exe is normally self-contained; copy any sibling DLLs just in case.
+          Get-ChildItem -Path $exe.DirectoryName -Filter *.dll -ErrorAction SilentlyContinue | Copy-Item -Destination $dest
+          $names = @('chdman.exe') + (Get-ChildItem $dest -Filter *.dll | ForEach-Object { $_.Name })
+          $names | Set-Content "$dest/manifest.txt"
+          Get-ChildItem $dest | Format-Table Name,Length
+          # Drop the other platforms' chdman assets — dead weight in a Windows build.
+          foreach ($os in 'macos','linux') { Remove-Item "assets/chdman/$os/*" -Force -Recurse -ErrorAction SilentlyContinue; New-Item -ItemType File -Force "assets/chdman/$os/.gitkeep" | Out-Null }
+
+      # Surfaces the detected Visual Studio install, so a future runner-image
+      # change shows up here instead of as an opaque CMake generator error.
+      - name: Check Windows toolchain
+        run: flutter doctor -v
+
+      - name: Build Windows (x64)
+        run: flutter build windows --release
+
+      - name: Create ZIP
+        run: Compress-Archive -Path "build\windows\x64\runner\Release\*" -DestinationPath retro_toolbox_windows_x64.zip
+
+      - name: Upload Windows ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-zip
+          path: retro_toolbox_windows_x64.zip
+          retention-days: 30
+
+  build-handheld:
+    needs: [resolve-version, download-catalog]
+    uses: ./.github/workflows/handheld.yml
+    with:
+      ref: ${{ needs.resolve-version.outputs.version }}
+      with_catalog: true
+
+  release:
+    # build-handheld is experimental: it stays in needs (so its zip is ready)
+    # but its result never blocks the release. Neither does build-macos: GitHub
+    # sometimes has no macOS runner for hours, and the release then ships
+    # without the DMGs. Linux likewise: a failed or timed-out Linux build
+    # ships the release without the tarball (and without the server image).
+    needs: [resolve-version, build-android, build-macos, build-linux, build-windows, build-handheld]
+    if: ${{ !cancelled() && needs.resolve-version.result == 'success' && needs.build-android.result == 'success' && needs.build-windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download Android APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apks
+          path: dist/
+
+      - name: Download macOS DMG (x64)
+        if: ${{ needs.build-macos.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-dmg-x64
+          path: dist/
+
+      - name: Download macOS DMG (arm64)
+        if: ${{ needs.build-macos.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: macos-dmg-arm64
+          path: dist/
+
+      - name: Download Linux tarball
+        if: ${{ needs.build-linux.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-tarball
+          path: dist/
+
+      - name: Download Windows ZIP
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-zip
+          path: dist/
+
+      - name: Download Linux handheld ZIP (experimental, optional)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: handheld-zip
+          path: dist/
+
+      - name: Generate release notes with AI
+        id: ai_notes
+        run: |
+          TAG=${{ needs.resolve-version.outputs.version }}
+          # The last published release, not the previous tag: a run that never
+          # released still leaves its tag behind.
+          PREV_TAG=$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName')
+
+          if [ -n "$PREV_TAG" ] && [ "$PREV_TAG" != "$TAG" ]; then
+            COMMITS=$(git log "$PREV_TAG".."$TAG" --pretty=format:"- %s" --no-merges 2>/dev/null || git log --pretty=format:"- %s" --no-merges -20)
+          else
+            COMMITS=$(git log --pretty=format:"- %s" --no-merges -20)
+          fi
+
+          echo "Commits since $PREV_TAG:"
+          echo "$COMMITS"
+
+          RESPONSE=$(curl -s -X POST "https://openrouter.ai/api/v1/chat/completions" \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer ${{ secrets.OPENROUTER_API_KEY }}" \
+            -d "$(jq -n \
+              --arg commits "$COMMITS" \
+              --arg version "$TAG" \
+              '{
+                "model": "minimax/minimax-m1",
+                "messages": [
+                  {
+                    "role": "user",
+                    "content": ("Generate concise release notes for " + $version + " of Retro Toolbox (a Flutter app for downloading and managing game collections). Group changes by category (New Features, Improvements, Bug Fixes). Use markdown with emoji prefixes. Be brief — one line per change, no fluff. Only include what the commits describe, do not invent features. Ignore commits that only change CI/CD pipelines, GitHub Actions workflows, README, docs, or other non-functional changes — only include user-facing changes.\n\nCommits:\n" + $commits)
+                  }
+                ],
+                "max_tokens": 1024
+              }')")
+
+          AI_NOTES=$(echo "$RESPONSE" | jq -r '.choices[0].message.content // empty')
+
+          if [ -z "$AI_NOTES" ]; then
+            echo "AI generation failed, using commit list as fallback"
+            AI_NOTES=$(printf "### Changes\n\n%s" "$COMMITS")
+          fi
+
+          EOF_MARKER=$(dd if=/dev/urandom bs=15 count=1 2>/dev/null | base64)
+          echo "notes<<${EOF_MARKER}" >> $GITHUB_OUTPUT
+          echo "$AI_NOTES" >> $GITHUB_OUTPUT
+          echo "${EOF_MARKER}" >> $GITHUB_OUTPUT
+
+          echo "Generated release notes:"
+          echo "$AI_NOTES"
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ needs.resolve-version.outputs.version }}
+          name: Retro Toolbox ${{ needs.resolve-version.outputs.version }}
+          body: |
+            ## Retro Toolbox ${{ needs.resolve-version.outputs.version }}
+
+            ${{ steps.ai_notes.outputs.notes || '' }}
+
+            ---
+
+            ### Downloads
+
+            | Platform | File | Description |
+            |----------|------|-------------|
+            | 🤖 Android (arm64) | `retro_toolbox_arm64.apk` | Modern Android devices |
+            | 🤖 Android (arm32) | `retro_toolbox_arm32.apk` | Older Android devices |
+            | 🤖 Android (universal) | `retro_toolbox_universal.apk` | All architectures |
+            | 🪟 Windows | `retro_toolbox_windows_x64.zip` | Windows x64 |
+            | 🎮 Linux handheld | `retro_toolbox_handheld_arm64.zip` | PortMaster on ARM64 handhelds (Knulli, MuOS, ROCKNIX); glibc 2.34+ |
+            ${{ needs.build-linux.result == 'success' && '| 🐧 Linux | `retro_toolbox_linux_x64.tar.gz` | Linux x64 (GTK 3) |' || '' }}
+            ${{ needs.build-macos.result == 'success' && '| 🍎 macOS (Apple Silicon) | `retro_toolbox_macos_arm64.dmg` | M1/M2/M3 Macs |' || '' }}
+            ${{ needs.build-macos.result == 'success' && '| 🍎 macOS (Intel) | `retro_toolbox_macos_x64.dmg` | Intel Macs |' || '' }}
+
+            ### Android Installation
+            1. Download the APK for your device (`arm64` for most modern phones)
+            2. Enable "Install from unknown sources" in your settings if needed
+            3. Install the APK
+
+            ${{ needs.build-macos.result == 'success' && '### macOS Installation' || '' }}
+            ${{ needs.build-macos.result == 'success' && '1. Download the DMG for your Mac' || '' }}
+            ${{ needs.build-macos.result == 'success' && '2. Open the DMG and drag **Retro Toolbox.app** to Applications' || '' }}
+            ${{ needs.build-macos.result == 'success' && '3. Right-click → Open on first launch to bypass Gatekeeper' || '' }}
+
+            ${{ needs.build-linux.result == 'success' && '### Linux Installation' || '' }}
+            ${{ needs.build-linux.result == 'success' && '1. Install GTK 3 if your distribution does not ship it (`libgtk-3-0`)' || '' }}
+            ${{ needs.build-linux.result == 'success' && '2. Extract: `tar -xzf retro_toolbox_linux_x64.tar.gz`' || '' }}
+            ${{ needs.build-linux.result == 'success' && '3. Run `./retro_toolbox`' || '' }}
+
+            ### Windows Installation
+            1. Download and extract `retro_toolbox_windows_x64.zip`
+            2. Run `retro_toolbox.exe`
+
+            ### Linux handheld (PortMaster: Knulli, MuOS, ROCKNIX)
+            1. Download and extract `retro_toolbox_handheld_arm64.zip`
+            2. Copy the contents of `ports/` (`Retro Toolbox.sh` and the `retrotoolbox/` folder) into the device's ports folder:
+               - Knulli: `roms/ports/` on the SHARE partition (or `smb://<device>/share/roms/ports`)
+               - MuOS: `ports/` on the SD card (`/mnt/mmc/ports` or `/mnt/sdcard/ports`)
+               - ROCKNIX: `roms/ports/` (`/storage/roms/ports`)
+            3. Open PortMaster once if it was never opened, refresh the game list, then launch **Retro Toolbox** from Ports
+            4. Controls: D-pad move, A open, B back, L1/R1 page. Needs glibc 2.34+ (flutter-pi). Logs: `ports/retrotoolbox/log.txt`
+          files: |
+            dist/retro_toolbox_arm64.apk
+            dist/retro_toolbox_arm32.apk
+            dist/retro_toolbox_universal.apk
+            dist/retro_toolbox_macos_x64.dmg
+            dist/retro_toolbox_macos_arm64.dmg
+            dist/retro_toolbox_linux_x64.tar.gz
+            dist/retro_toolbox_windows_x64.zip
+            dist/retro_toolbox_handheld_arm64.zip
+          fail_on_unmatched_files: false
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Delete old releases (keep last 2)
+        run: |
+          gh release list --json tagName --limit 100 -q '.[].tagName' | tail -n +3 | while read tag; do
+            echo "Deleting release: $tag"
+            gh release delete "$tag" --yes
+            git push --delete origin "$tag" 2>/dev/null || true
+          done
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Headless server image (Linux build + KasmVNC). Not in release.needs: a
+  # failed image never blocks the release.
+  build-server:
+    needs: [resolve-version, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-version.outputs.version }}
+
+      - name: Download Linux tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-tarball
+
+      - name: Build image
+        run: |
+          cp retro_toolbox_linux_x64.tar.gz server/
+          docker build --platform linux/amd64 -f server/Dockerfile -t retro_toolbox-server:ci server
+
+      - name: Save image
+        run: docker save retro_toolbox-server:ci | gzip > server-image.tar.gz
+
+      - name: Upload image
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-image
+          path: server-image.tar.gz
+          retention-days: 1
+
+  # Pushes the image to GHCR once the release exists. The package must be made
+  # public once, in its settings, after the first push.
+  publish-server:
+    needs: [resolve-version, release, build-server]
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.build-server.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - name: Download image
+        uses: actions/download-artifact@v4
+        with:
+          name: server-image
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Push image
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/retro_toolbox-server
+          VERSION_NAME: ${{ needs.resolve-version.outputs.version_name }}
+        run: |
+          gunzip -c server-image.tar.gz | docker load
+          docker tag retro_toolbox-server:ci "$IMAGE:$VERSION_NAME"
+          docker tag retro_toolbox-server:ci "$IMAGE:latest"
+          docker push "$IMAGE:$VERSION_NAME"
+          docker push "$IMAGE:latest"
+
+  # Google Play: starts .eas/workflows/play-store.yml on EAS (the build Expo
+  # Launch runs, then EAS Submit) for the tagged version and returns without
+  # waiting; the run shows up under the project's Workflows on expo.dev.
+  # Skipped until the EXPO_TOKEN secret exists. package.json, app.json and
+  # eas.json are written here, not committed: eas-cli needs them to find the
+  # EAS project, and Launch expects a plain Flutter checkout.
+  play-store:
+    needs: [resolve-version, release]
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve-version.outputs.version }}
+
+      - name: Start the EAS workflow
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          # Upload the checkout as it is, generated files included (the git
+          # mode uploads committed files only).
+          EAS_NO_VCS: '1'
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::notice::EXPO_TOKEN is not set; skipping the Google Play build."
+            exit 0
+          fi
+          echo '{ "name": "retro_toolbox", "private": true }' > package.json
+          cat > app.json <<'JSON'
+          {
+            "expo": {
+              "name": "Retro Toolbox",
+              "slug": "retro_toolbox",
+              "owner": "gabrielmoterani",
+              "android": { "package": "name.rafaismy.retrotoolbox" },
+              "extra": { "eas": { "projectId": "3680a4df-737f-40dc-8f78-68dbe59a7147" } }
+            }
+          }
+          JSON
+          cat > eas.json <<'JSON'
+          {
+            "cli": { "appVersionSource": "remote" },
+            "build": { "production": { "autoIncrement": true, "android": { "image": "latest" } } },
+            "submit": { "production": { "android": { "track": "alpha" } } }
+          }
+          JSON
+          npx -y eas-cli@latest workflow:run .eas/workflows/play-store.yml --non-interactive
