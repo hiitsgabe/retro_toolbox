@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:retro_toolbox/services/shortlink_detector.dart';
+import 'package:retro_toolbox/utils/network.dart';
 
 /// Full-screen browser that resolves an ad-gated shortlink to its final URL.
 ///
@@ -32,7 +33,6 @@ class ShortlinkBypassScreen extends StatefulWidget {
 
 class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
   InAppWebViewController? _controller;
-  Timer? _poll;
   bool _done = false;
   String _status = 'Resolvendo o shortlink…';
 
@@ -48,15 +48,10 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
 
   bool _isChallenge(String host) => _challengeHosts.contains(host) || host.endsWith('.hcaptcha.com');
 
-  /// ShrinkMe pages run their own Cloudflare Turnstile. Turnstile rejects a
-  /// WebView whose core browser APIs were patched ("no modification to core
-  /// browser behavior" in Cloudflare's docs), so leave this family untouched:
-  /// the site resolves itself and [shouldOverrideUrlLoading] catches the file.
-  bool get _automate => widget.detected?.kind != ShortlinkKind.shrinkme;
+  bool get _isShrinkme => widget.detected?.kind == ShortlinkKind.shrinkme;
 
   @override
   void dispose() {
-    _poll?.cancel();
     super.dispose();
   }
 
@@ -72,13 +67,19 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
     final url = raw.trim();
     if (!_acceptable(url)) return;
     _done = true;
-    _poll?.cancel();
     if (mounted) Navigator.of(context).pop(url);
   }
 
-  void _check(WebUri? uri) {
-    final raw = uri?.toString();
-    if (raw != null && _acceptable(raw)) _finish(raw);
+  /// A host that is not a shortener can still be an intermediate landing page
+  /// (`werefilledwit.org` answers HTML with a JS redirect to the next hop).
+  /// Only finish when the URL itself is a file.
+  Future<bool> _isFile(String raw) async {
+    if (!_acceptable(raw)) return false;
+    try {
+      return await servesAFile(raw).timeout(const Duration(seconds: 8));
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _reload() async {
@@ -95,18 +96,6 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
       return;
     }
     _finish(raw);
-  }
-
-  void _startPolling() {
-    _poll ??= Timer.periodic(const Duration(milliseconds: 700), (_) async {
-      final controller = _controller;
-      if (controller == null || _done) return;
-      try {
-        _check(await controller.getUrl());
-      } catch (_) {
-        // The webview may be mid-navigation; the next tick tries again.
-      }
-    });
   }
 
   @override
@@ -129,8 +118,7 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
           Expanded(
             child: InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(widget.url)),
-              initialUserScripts:
-                  _automate ? UnmodifiableListView([UserScript(injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START, source: _bypassJs)]) : null,
+              initialUserScripts: UnmodifiableListView([UserScript(injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START, source: _bypassJs)]),
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
                 domStorageEnabled: true,
@@ -144,6 +132,7 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
                 supportMultipleWindows: false,
                 javaScriptCanOpenWindowsAutomatically: false,
                 useShouldOverrideUrlLoading: true,
+                useOnDownloadStart: true,
               ),
               onWebViewCreated: (controller) {
                 _controller = controller;
@@ -161,41 +150,40 @@ class _ShortlinkBypassScreenState extends State<ShortlinkBypassScreen> {
                       }
                       return null;
                     });
-                setState(() => _status =
-                    _automate ? 'Página carregada — aguardando a verificação…' : 'Resolva a verificação do Cloudflare na página; o app segue sozinho depois.');
-                _startPolling();
+                setState(() => _status = _isShrinkme
+                    ? 'Resolva a verificação do Cloudflare na página; o app segue sozinho depois.'
+                    : 'Página carregada — aguardando a verificação…');
               },
               onLoadStop: (controller, url) async {
-                _check(url);
-                if (mounted && !_done) {
-                  setState(() => _status = _automate
-                      ? 'Página carregada — aguardando a verificação…'
-                      : 'Resolva a verificação do Cloudflare na página; o app segue sozinho depois.');
+                if (_done) return;
+                if (mounted) {
+                  setState(() => _status = _isShrinkme
+                      ? 'Resolva a verificação do Cloudflare na página; o app segue sozinho depois.'
+                      : 'Página carregada — aguardando a verificação…');
                 }
-                if (_automate) {
-                  // Belt and suspenders for platforms without document-start
-                  // scripts: re-running is a no-op when the guard is already set.
-                  try {
-                    await controller.evaluateJavascript(source: _bypassJs);
-                  } catch (e) {
-                    debugPrint('Shortlink bypass injection failed: $e');
-                  }
+                // Re-running is a no-op when the guard is already set; the
+                // script only reads the DOM and clicks, never patches a native
+                // browser API (Turnstile rejects a modified browser).
+                try {
+                  await controller.evaluateJavascript(source: _bypassJs);
+                } catch (e) {
+                  debugPrint('Shortlink bypass injection failed: $e');
                 }
-                _startPolling();
+                final raw = url?.toString();
+                if (raw != null && await _isFile(raw)) _finish(raw);
               },
-              onUpdateVisitedHistory: (controller, url, isReload) => _check(url),
+              onDownloadStartRequest: (controller, request) {
+                final raw = request.url.toString();
+                if (mounted && _acceptable(raw)) _finish(raw);
+              },
               shouldOverrideUrlLoading: (controller, action) async {
                 if (!action.isForMainFrame) return NavigationActionPolicy.ALLOW;
                 final uri = action.request.url;
                 if (uri == null) return NavigationActionPolicy.ALLOW;
                 if (uri.scheme != 'http' && uri.scheme != 'https') return NavigationActionPolicy.CANCEL;
-                final host = uri.host.toLowerCase();
-                if (_isChallenge(host)) return NavigationActionPolicy.ALLOW;
-                if (!isShortlinkHost(host) && !looksLikeAdHost(host)) {
-                  _finish(uri.toString());
-                  return NavigationActionPolicy.CANCEL;
-                }
-                if (looksLikeAdHost(host)) return NavigationActionPolicy.CANCEL;
+                // Follow the chain; an intermediate landing page is not the
+                // file. Only known ad origins are cut.
+                if (looksLikeAdHost(uri.host.toLowerCase())) return NavigationActionPolicy.CANCEL;
                 return NavigationActionPolicy.ALLOW;
               },
             ),
@@ -275,7 +263,12 @@ const _bypassJs = r'''
     var text = (document.body && document.body.innerText || '').toLowerCase();
     return text.indexOf('captcha') !== -1 && /(fail|incorrect|try again|not passed|verification)/.test(text);
   }
+  function cloudflarePassed() {
+    var text = (document.body && document.body.innerText || '').toLowerCase();
+    return text.indexOf('success') !== -1 && text.indexOf('cloudflare') !== -1;
+  }
   function clickByText() {
+    var solved = cloudflarePassed();
     var words = ['get link', 'continue', 'proceed', 'click here', 'visit link', 'open link',
                  'access link', 'generate link', 'get download', 'download now', 'free download',
                  'skip ad', 'go to link'];
@@ -283,7 +276,7 @@ const _bypassJs = r'''
     for (var i = 0; i < els.length; i++) {
       var el = els[i];
       if (el.__rtClicked) continue;
-      if (el.closest && el.closest('#captchaShortlink, .cf-turnstile, .g-recaptcha, .h-captcha') && captchaPending()) continue;
+      if (!solved && el.closest && el.closest('#captchaShortlink, .cf-turnstile, .g-recaptcha, .h-captcha') && captchaPending()) continue;
       var text = (el.innerText || el.value || el.textContent || '').toLowerCase();
       if (!text) continue;
       for (var w = 0; w < words.length; w++) {
@@ -356,7 +349,7 @@ const _bypassJs = r'''
   }
   function tick() {
     try {
-      if (captchaBlocked()) {
+      if (captchaBlocked() && !cloudflarePassed()) {
         if (!window.__rtSaidCaptcha) {
           window.__rtSaidCaptcha = true;
           try { window.flutter_inappwebview.callHandler('rtShortlinkStatus', 'captcha'); } catch (e) {}
