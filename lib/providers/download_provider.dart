@@ -656,7 +656,9 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
     _tasks[taskId] = downloadTask;
 
     final enqueued = await downloadService.enqueuedTask(downloadTask);
-    if (enqueued) {
+    // A parallel task can report running before enqueue returns; enqueued must
+    // not overwrite it, or every progress tick is ignored for the whole download.
+    if (enqueued && state.taskStatus[taskId] != TaskStatus.running) {
       final taskStatus = Map<String, TaskStatus>.from(state.taskStatus);
       taskStatus[taskId] = TaskStatus.enqueued;
       state = state.copyWith(taskStatus: taskStatus);
