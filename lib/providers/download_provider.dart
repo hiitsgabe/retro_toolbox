@@ -120,7 +120,7 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
         try {
           final dest = File(await task.filePath());
           final fraction = movingFraction(expectedSize: last.expectedFileSize, destLength: dest.existsSync() ? dest.lengthSync() : null);
-          if (fraction != null) gameStateManager.updateMovingProgress(entry.key, fraction);
+          if (fraction != null) gameStateManager.updateMovingProgress(entry.key, fraction, joining: task is ParallelDownloadTask);
         } catch (_) {}
       }
     } finally {
@@ -643,15 +643,21 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
       headers.clear();
     }
 
-    final downloadTask = await downloadService.createDownloadTask(
-      taskId: taskId,
-      url: url,
-      fileName: fileName,
-      directory: downloadDir,
-      parallelDownloads: _ref.read(settingsProvider.notifier).getMaxParallelDownloads(),
-      group: group,
-      headers: headers.isEmpty ? null : headers,
-    );
+    gameStateManager.setEvaluatingDownload(taskId, true);
+    final DownloadTask downloadTask;
+    try {
+      downloadTask = await downloadService.createDownloadTask(
+        taskId: taskId,
+        url: url,
+        fileName: fileName,
+        directory: downloadDir,
+        parallelDownloads: _ref.read(settingsProvider.notifier).getMaxParallelDownloads(),
+        group: group,
+        headers: headers.isEmpty ? null : headers,
+      );
+    } finally {
+      gameStateManager.setEvaluatingDownload(taskId, false);
+    }
 
     _tasks[taskId] = downloadTask;
 

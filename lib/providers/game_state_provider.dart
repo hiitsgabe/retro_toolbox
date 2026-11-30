@@ -169,7 +169,7 @@ class GameStateManager extends StateNotifier<Map<String, GameState>> {
 
   /// A running download whose bytes all arrived and are now being copied to
   /// the download dir; [fraction] is that copy's progress.
-  void updateMovingProgress(String gameId, double fraction) {
+  void updateMovingProgress(String gameId, double fraction, {bool joining = false}) {
     final current = state[gameId];
     if (current == null || current.status != GameStatus.downloading) return;
     state = {
@@ -180,8 +180,16 @@ class GameStateManager extends StateNotifier<Map<String, GameState>> {
         networkSpeed: 0.0,
         timeRemaining: Duration.zero,
         movingToDestination: true,
+        joiningFiles: joining,
       ),
     };
+  }
+
+  /// Marks [gameId] as timing its connections before the download starts.
+  void setEvaluatingDownload(String gameId, bool evaluating) {
+    final current = state[gameId];
+    if (current == null || current.evaluatingDownload == evaluating) return;
+    state = {...state, gameId: current.copyWith(evaluatingDownload: evaluating)};
   }
 
   void updateExtractionState(String gameId, ExtractionStatus status, double progress, {String? error}) {

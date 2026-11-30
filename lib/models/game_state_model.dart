@@ -58,6 +58,12 @@ class GameState {
   /// the download dir; [currentProgress] is then the copy progress.
   final bool movingToDestination;
 
+  /// The copy above is a parallel download's chunks being joined into one file.
+  final bool joiningFiles;
+
+  /// Before a download starts: timing connections to choose single or chunked.
+  final bool evaluatingDownload;
+
   const GameState({
     required this.game,
     this.status = GameStatus.init,
@@ -75,6 +81,8 @@ class GameState {
     this.isTransfer = false,
     this.outputPath,
     this.movingToDestination = false,
+    this.joiningFiles = false,
+    this.evaluatingDownload = false,
   });
 
   GameState copyWith({
@@ -92,6 +100,8 @@ class GameState {
     String? errorMessage,
     bool? hasJustCompleted,
     bool? movingToDestination,
+    bool? joiningFiles,
+    bool? evaluatingDownload,
   }) {
     return GameState(
       game: game,
@@ -111,6 +121,8 @@ class GameState {
       isTransfer: isTransfer,
       outputPath: outputPath,
       movingToDestination: movingToDestination ?? this.movingToDestination,
+      joiningFiles: joiningFiles ?? this.joiningFiles,
+      evaluatingDownload: evaluatingDownload ?? this.evaluatingDownload,
     );
   }
 

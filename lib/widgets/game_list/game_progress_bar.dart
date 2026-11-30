@@ -64,7 +64,8 @@ class GameProgressBar extends StatelessWidget {
   String _getProgressText(GameState gameState) {
     switch (gameState.status) {
       case GameStatus.downloading:
-        if (gameState.movingToDestination) return 'Moving to destination...';
+        if (gameState.evaluatingDownload) return 'Evaluating download strategy...';
+        if (gameState.movingToDestination) return gameState.joiningFiles ? 'Joining files...' : 'Moving to destination...';
         final total = gameState.totalBytes;
         final received = gameState.downloadedBytes;
         final size = total > 0 ? '${formatBytes(received)} / ${formatBytes(total)}' : '';
@@ -79,7 +80,7 @@ class GameProgressBar extends StatelessWidget {
       case GameStatus.extracting:
         return gameState.isTransfer ? 'Downloading...' : 'Extracting...';
       case GameStatus.downloadQueued:
-        return 'Queued for download';
+        return gameState.evaluatingDownload ? 'Evaluating download strategy...' : 'Queued for download';
       case GameStatus.extractionQueued:
         return gameState.isTransfer ? 'Queued for download' : 'Queued for extraction';
       case GameStatus.downloadPaused:

@@ -56,6 +56,8 @@ Map<String, dynamic> gameStateJson(GameState s) => {
       'error': s.errorMessage,
       'transfer': s.isTransfer,
       'moving': s.movingToDestination,
+      'joining': s.joiningFiles,
+      'evaluating': s.evaluatingDownload,
       'justCompleted': s.hasJustCompleted,
     };
 
@@ -78,6 +80,8 @@ GameState gameStateFromJson(Map<String, dynamic> json) {
     errorMessage: json['error'] as String?,
     isTransfer: json['transfer'] as bool? ?? false,
     movingToDestination: json['moving'] as bool? ?? false,
+    joiningFiles: json['joining'] as bool? ?? false,
+    evaluatingDownload: json['evaluating'] as bool? ?? false,
     hasJustCompleted: json['justCompleted'] as bool? ?? false,
   );
 }
