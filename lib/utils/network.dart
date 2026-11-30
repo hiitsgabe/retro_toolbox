@@ -84,6 +84,47 @@ Future<int?> rangedFileSize(String url, [Map<String, String>? headers]) async {
   }
 }
 
+/// Bytes per second [url] sustains over [connections] ranged requests, each starting at its
+/// own share of [fileSize]. Counts only [window] after [warmup]: archive.org lets a fresh
+/// connection burst at ~11 MB/s for 6-8 s before capping it at ~1 MB/s, so a short probe
+/// measures the burst, not the download. Null when nothing arrived after the warmup.
+Future<double?> measureThroughput(String url, Map<String, String> headers, int fileSize, int connections,
+    {Duration warmup = const Duration(seconds: 10), Duration window = const Duration(seconds: 4)}) async {
+  final client = HttpClient();
+  client.connectionTimeout = const Duration(seconds: 15);
+  client.autoUncompress = false;
+  var bytes = 0;
+  final end = warmup + window;
+  final watch = Stopwatch()..start();
+  Future<void> one(int i) async {
+    try {
+      final from = fileSize ~/ connections * i;
+      final request = await client.getUrl(Uri.parse(url));
+      headers.forEach(request.headers.set);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=$from-${fileSize - 1}');
+      final response = await request.close();
+      if (response.statusCode != HttpStatus.partialContent) {
+        await response.listen(null).cancel();
+        return;
+      }
+      await for (final chunk in response) {
+        final at = watch.elapsed;
+        if (at >= end) break;
+        if (at >= warmup) bytes += chunk.length;
+      }
+    } catch (_) {}
+  }
+
+  try {
+    await Future.wait([for (var i = 0; i < connections; i++) one(i)]).timeout(end + const Duration(seconds: 20));
+  } catch (_) {
+  } finally {
+    client.close(force: true);
+  }
+  final seconds = window.inMilliseconds / 1000;
+  return bytes > 0 ? bytes / seconds : null;
+}
+
 /// Resolves a buzzheavier.com file link to its direct download URL. Verified
 /// flow (htmx site, behind Cloudflare):
 ///   1. GET the file page — HTML with a hx-get button to the download

@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:background_downloader/background_downloader.dart';
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:retro_toolbox/utils/network.dart';
 
 class DownloadService {
@@ -60,10 +64,68 @@ class DownloadService {
     return (20 ~/ parallelDownloads - 1).clamp(1, 8);
   }
 
-  /// archive.org serves ~1-2 MB/s per connection; buzzheavier gave 37 MB/s on one.
-  static bool capsEachConnection(String url) {
-    final host = Uri.tryParse(url)?.host ?? '';
-    return host == 'archive.org' || host.endsWith('.archive.org');
+  /// Whether [chunks] connections plus the stitch beat one connection, from measured
+  /// rates in bytes/s. The stitch copies the whole file, or all but the first chunk when
+  /// that one is renamed into place. Chunks must win by 15% to be worth the extra work.
+  static bool chunksPayOff({
+    required int fileSize,
+    required double single,
+    required double parallel,
+    required int chunks,
+    required double stitchRate,
+    required bool renamesFirstChunk,
+  }) {
+    final copied = renamesFirstChunk ? fileSize * (chunks - 1) / chunks : fileSize.toDouble();
+    final split = fileSize / parallel + copied / stitchRate;
+    return split < fileSize / single * 0.85;
+  }
+
+  /// Bytes/s a stitch can copy into [dir]: a 32 MB write timed there, halved because a
+  /// stitch reads and writes the same storage. Null when the folder cannot be written.
+  static Future<double?> measureStitchRate(String dir) async {
+    final file = File(p.join(dir, '.retro_toolbox_speedtest'));
+    try {
+      final block = Uint8List(8 << 20);
+      final watch = Stopwatch()..start();
+      final raf = await file.open(mode: FileMode.write);
+      try {
+        for (var i = 0; i < 4; i++) {
+          await raf.writeFrom(block);
+        }
+        await raf.flush();
+      } finally {
+        await raf.close();
+      }
+      final seconds = watch.elapsedMilliseconds / 1000;
+      return seconds > 0 ? (32 << 20) / seconds / 2 : null;
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        await file.delete();
+      } catch (_) {}
+    }
+  }
+
+  /// Chunks for this download, decided by measuring: one connection against [chunks]
+  /// for a few seconds each, and the destination's write speed for the stitch.
+  static Future<int> measuredChunks(String url, Map<String, String> headers, String dir, int fileSize, int chunks) async {
+    final single = await measureThroughput(url, headers, fileSize, 1);
+    final parallel = await measureThroughput(url, headers, fileSize, chunks);
+    final stitch = await measureStitchRate(dir);
+    if (single == null || parallel == null || stitch == null) return 1;
+    final pays = chunksPayOff(
+      fileSize: fileSize,
+      single: single,
+      parallel: parallel,
+      chunks: chunks,
+      stitchRate: stitch,
+      renamesFirstChunk: Platform.isAndroid,
+    );
+    debugPrint('Chunk probe: 1 conn ${(single / 1e6).toStringAsFixed(1)} MB/s, $chunks conns '
+        '${(parallel / 1e6).toStringAsFixed(1)} MB/s, stitch ${(stitch / 1e6).toStringAsFixed(1)} MB/s -> '
+        '${pays ? chunks : 1} connection(s)');
+    return pays ? chunks : 1;
   }
 
   Future<DownloadTask> createDownloadTask({
@@ -76,8 +138,9 @@ class DownloadService {
     Map<String, String>? headers,
   }) async {
     final requestHeaders = buildDownloadHeaders(url, headers);
-    // Only hosts that cap each connection gain from chunks; elsewhere the stitch is pure cost.
-    final chunks = capsEachConnection(url) ? chunksFor(await rangedFileSize(url, requestHeaders), parallelDownloads) : 1;
+    final size = await rangedFileSize(url, requestHeaders);
+    var chunks = chunksFor(size, parallelDownloads);
+    if (chunks > 1) chunks = await measuredChunks(url, requestHeaders, p.join('/', directory), size!, chunks);
     if (chunks > 1) {
       return ParallelDownloadTask(
         taskId: taskId,
