@@ -60,6 +60,12 @@ class DownloadService {
     return (20 ~/ parallelDownloads - 1).clamp(1, 8);
   }
 
+  /// archive.org serves ~1-2 MB/s per connection; buzzheavier gave 37 MB/s on one.
+  static bool capsEachConnection(String url) {
+    final host = Uri.tryParse(url)?.host ?? '';
+    return host == 'archive.org' || host.endsWith('.archive.org');
+  }
+
   Future<DownloadTask> createDownloadTask({
     required String taskId,
     required String url,
@@ -70,7 +76,8 @@ class DownloadService {
     Map<String, String>? headers,
   }) async {
     final requestHeaders = buildDownloadHeaders(url, headers);
-    final chunks = chunksFor(await rangedFileSize(url, requestHeaders), parallelDownloads);
+    // Only hosts that cap each connection gain from chunks; elsewhere the stitch is pure cost.
+    final chunks = capsEachConnection(url) ? chunksFor(await rangedFileSize(url, requestHeaders), parallelDownloads) : 1;
     if (chunks > 1) {
       return ParallelDownloadTask(
         taskId: taskId,

@@ -23,4 +23,11 @@ void main() {
       if (chunks > 1) expect(parallel * (1 + chunks), lessThanOrEqualTo(20), reason: 'parallel=$parallel');
     }
   });
+
+  test('only connection-capped hosts are split', () {
+    expect(DownloadService.capsEachConnection('https://dn721901.ca.archive.org/0/items/x/y.pkg'), isTrue);
+    expect(DownloadService.capsEachConnection('https://archive.org/download/x/y.pkg'), isTrue);
+    expect(DownloadService.capsEachConnection('https://ts.buzzheavier.com/d/abc?v=1'), isFalse);
+    expect(DownloadService.capsEachConnection('https://notarchive.org/x'), isFalse);
+  });
 }
