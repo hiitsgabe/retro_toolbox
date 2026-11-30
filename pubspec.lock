@@ -54,7 +54,7 @@ packages:
     description:
       path: "."
       ref: direct-destination
-      resolved-ref: 89444cb41fd1a5d8cf5316198c0c8910602b942f
+      resolved-ref: d15b333c44d34e2b307f0563b6438f7e7c3aaff3
       url: "https://github.com/hiitsgabe/background_downloader.git"
     source: git
     version: "9.3.0"
