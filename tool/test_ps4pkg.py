@@ -12,7 +12,7 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'python_app'))
 
-from ps4pkg import crypto, keys, pfs, sfo  # noqa: E402
+from ps4pkg import crypto, keys, pfs, pkg, sfo, unpack, pack  # noqa: E402
 
 
 def test_keysets_consistent():
@@ -223,9 +223,175 @@ def test_fpt_collision():
         assert 'collision_resolver' in r.superroot_names()
 
 
+CONTENT_ID = 'UP0000-TEST00000_00-0000000000000000'
+GAME_FILES = {
+    'sce_sys/icon0.png': b'\x89PNG' + bytes(96),
+    'sce_sys/trophy/trophy00.trp': b'T' * 50,
+    'eboot.bin': bytes(range(256)) * 4096,
+    'data/level.dat': b'L' * 3072,
+}
+
+
+def _game_folder(d, category='gd', files=GAME_FILES, content_id=CONTENT_ID):
+    src = os.path.join(d, 'game')
+    _write_tree(src, dict(files, **{'sce_sys/param.sfo': _gd_sfo(content_id, category).serialize()}))
+    return src
+
+
+def _sha_range(fh, off, n):
+    fh.seek(off)
+    h = hashlib.sha256()
+    while n > 0:
+        chunk = fh.read(min(n, 1 << 20))
+        h.update(chunk)
+        n -= len(chunk)
+    return h.digest()
+
+
+def validate(path):
+    """Every check of LibOrbisPkg's PkgValidator; returns the failing names."""
+    bad = []
+    with open(path, 'rb') as fh:
+        r = pkg.PkgReader(fh)
+        by_id = {m.id: m for m in r.metas}
+
+        def check(name, ok):
+            if not ok:
+                bad.append(name)
+        check('size', r.mount_image_size % 0x8000 == 0 and r.mount_image_size >= 0x100000)
+        digests = r.entry(by_id[0x1])
+        for i, m in enumerate(r.metas):
+            if i:
+                check(f'digest {m.id:#x}', digests[32 * i:32 * i + 32] == _sha_range(fh, m.offset, m.size))
+        check('body', r.body_digest == _sha_range(fh, r.body_offset, r.body_size))
+        check('digest table', r.digest_table_hash == hashlib.sha256(digests).digest())
+        sc = [by_id[i] for i in (0x10, 0x20, 0x80, 0x100, 0x1)]
+        check('sc1', r.sc_entries1_hash == hashlib.sha256(b''.join(r.entry(m, decrypt=False) for m in sc)).digest())
+        sc2 = b''.join(r.entry(m, decrypt=False)[:r.sc_entry_count * 0x20 if m.id == 0x100 else None] for m in sc[:4])
+        check('sc2', r.sc_entries2_hash == hashlib.sha256(sc2).digest())
+        check('pfs signed', r.pfs_signed_digest == _sha_range(fh, r.pfs_image_offset, 0x10000))
+        check('pfs image', r.pfs_image_digest == _sha_range(fh, r.pfs_image_offset, r.pfs_image_size))
+        check('header digest', r.header_digest == _sha_range(fh, 0, 0xFE0))
+        check('header signature', r.header_signature == crypto.rsa_encrypt_key(keys.PKG_SIGN_KEY, _sha_range(fh, 0, 0x1000)))
+        gd = r.general_digests()
+        check('content digest', gd['content'] == r.compute_content_digest())
+        check('header general digest', gd['header'] == r.compute_header_digest())
+        check('major param digest', gd['major_param'] == hashlib.sha256(r.param_sfo().major_param_string().encode('ascii')).digest())
+        check('param digest', gd['param'] == hashlib.sha256(r.param_sfo().serialize()).digest())
+        rif = r.entry(by_id[0x400])
+        check('rif signature', crypto.rsa_verify_sha256(hashlib.sha256(rif[:0x300]).digest(), rif[0x300:0x400], keys.DEBUG_RIF))
+    return bad
+
+
+def _tree(folder):
+    out = {}
+    for root, _, files in os.walk(folder):
+        for f in files:
+            full = os.path.join(root, f)
+            with open(full, 'rb') as fh:
+                out[os.path.relpath(full, folder).replace(os.sep, '/')] = fh.read()
+    return out
+
+
+def test_pack_unpack_gd():
+    with tempfile.TemporaryDirectory() as d:
+        src = _game_folder(d)
+        out = os.path.join(d, 'out')
+        os.makedirs(out)
+        progress, statuses = [], []
+        path = pack(src, out, progress.append, statuses.append)
+        assert path == os.path.join(out, CONTENT_ID + '.pkg') and os.path.exists(path)
+        assert not os.path.exists(path + '.part')
+        assert validate(path) == []
+        with open(path, 'rb') as fh:
+            r = pkg.PkgReader(fh)
+            assert r.content_type == 0x1A and r.content_flags & 0x02000000 and r.content_flags & 0x08000000
+            assert {m.id for m in r.metas} >= {0x1001, 0x1002, 0x1003, 0x1200, 0x1400, 0x400, 0x401, 0x409}
+        assert progress == sorted(progress) and progress[-1] == 1.0 and 0.0 < progress[len(progress) // 2] < 1.0
+        assert any(s.startswith('Encrypting') for s in statuses) and any(s.startswith('Signing') for s in statuses)
+        progress.clear()
+        got_dir = unpack(path, os.path.join(d, 'unpacked'), progress.append, statuses.append)
+        assert got_dir == os.path.join(d, 'unpacked', CONTENT_ID)
+        got = _tree(got_dir)
+        back = sfo.ParamSfo.parse(got.pop('sce_sys/param.sfo'))
+        assert back.get('CONTENT_ID') == CONTENT_ID and (back.get('PUBTOOLINFO') or '').startswith('c_date=')
+        keystone = got.pop('sce_sys/keystone')
+        assert keystone == crypto.create_keystone(pkg.PASSCODE)
+        assert got == GAME_FILES, sorted(got)
+        assert progress == sorted(progress) and progress[-1] == 1.0
+
+
+def test_pack_ac_and_gp_content_types():
+    with tempfile.TemporaryDirectory() as d:
+        for category, ctype, flag in (('ac', 0x1B, 0x02000000), ('gp', 0x1E, 0x40000000)):
+            out = os.path.join(d, category)
+            os.makedirs(out)
+            path = pack(_game_folder(os.path.join(d, 'src_' + category), category), out, lambda p: None, lambda s: None)
+            assert validate(path) == [], category
+            with open(path, 'rb') as fh:
+                r = pkg.PkgReader(fh)
+            assert r.content_type == ctype and r.content_flags & flag, category
+            assert not {0x1001, 0x1002, 0x1003} & {m.id for m in r.metas}, category
+
+
+def test_pack_never_overwrites():
+    with tempfile.TemporaryDirectory() as d:
+        src = _game_folder(d)
+        existing = os.path.join(d, CONTENT_ID + '.pkg')
+        with open(existing, 'wb') as f:
+            f.write(b'keep me')
+        path = pack(src, d, lambda p: None, lambda s: None)
+        assert path == os.path.join(d, CONTENT_ID + ' (2).pkg') and os.path.exists(path)
+        with open(existing, 'rb') as f:
+            assert f.read() == b'keep me'
+
+
+def test_pack_requires_param_sfo():
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, 'game')
+        _write_tree(src, {'eboot.bin': b'x'})
+        out = os.path.join(d, 'out')
+        os.makedirs(out)
+        try:
+            pack(src, out, lambda p: None, lambda s: None)
+            assert False, 'expected ValueError'
+        except ValueError as e:
+            assert 'param.sfo' in str(e)
+        assert os.listdir(out) == []
+
+
+def test_unpack_rejects_non_fake():
+    with tempfile.TemporaryDirectory() as d:
+        path = pack(_game_folder(d), d, lambda p: None, lambda s: None)
+        with open(path, 'rb') as fh:
+            r = pkg.PkgReader(fh)
+            keys_meta = next(m for m in r.metas if m.id == 0x10)
+        with open(path, 'r+b') as fh:
+            pos = keys_meta.offset + 32 + 7 * 32 + 3 * 256 + 100
+            fh.seek(pos)
+            byte = fh.read(1)[0]
+            fh.seek(pos)
+            fh.write(bytes([byte ^ 0xFF]))
+        out = os.path.join(d, 'u')
+        try:
+            unpack(path, out, lambda p: None, lambda s: None)
+            assert False, 'expected ValueError'
+        except ValueError as e:
+            assert 'Not a fake PKG' in str(e)
+        assert not os.path.exists(os.path.join(out, CONTENT_ID))
+
+
 if __name__ == '__main__':
+    import time
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_')]
     for t in tests:
         t()
         print('ok', t.__name__)
+    if os.environ.get('PS4PKG_BIG'):
+        with tempfile.TemporaryDirectory() as d:
+            src = _game_folder(d, files={'big.bin': os.urandom(1 << 20) * 64})
+            t0 = time.time()
+            path = pack(src, d, lambda p: None, print)
+            dt = time.time() - t0
+            print(f'packed 64 MiB in {dt:.1f}s = {64 / dt:.1f} MB/s; validate: {validate(path) or "ok"}')
     print(f'{len(tests)} tests passed')

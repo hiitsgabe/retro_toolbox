@@ -239,19 +239,25 @@ class PfsReader:
     def superroot_names(self):
         return [c[0] if isinstance(c, tuple) else c.path for c in self._root]
 
-    def files(self):
-        out = []
+    def _walk(self):
+        files, dirs = [], []
 
-        def walk(children):
+        def walk(children, prefix):
             for c in children:
                 if isinstance(c, tuple):
-                    walk(c[1])
+                    dirs.append(prefix + c[0])
+                    walk(c[1], prefix + c[0] + '/')
                 else:
-                    out.append(c)
-        walk(self._uroot[1])
-        for f in out:
-            f.path = f.path[len('uroot/'):]
-        return out
+                    f = PfsFile(prefix + c.path.rsplit('/', 1)[-1], c.size, c.blocks, c.compressed_size, c.ino)
+                    files.append(f)
+        walk(self._uroot[1], '')
+        return files, dirs
+
+    def files(self):
+        return self._walk()[0]
+
+    def dirs(self):
+        return self._walk()[1]
 
     def read_range(self, f, off, n):
         out = bytearray()
