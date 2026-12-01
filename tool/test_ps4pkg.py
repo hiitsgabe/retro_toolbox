@@ -381,6 +381,32 @@ def test_unpack_rejects_non_fake():
         assert not os.path.exists(os.path.join(out, CONTENT_ID))
 
 
+def test_worker_job():
+    import main as worker
+    with tempfile.TemporaryDirectory() as d:
+        src = _game_folder(d)
+        pf = os.path.join(d, 'progress.txt')
+        open(pf, 'w').close()
+        worker.run_job({'type': 'ps4pkg', 'mode': 'pack', 'input': src, 'output_dir': d, 'progress_file': pf})
+        lines = open(pf).read().splitlines()
+        assert lines[-1] == 'DONE', lines[-3:]
+        assert 'STATUS:Encrypting' in lines and any(l.startswith('PROGRESS:') for l in lines), lines[:5]
+        assert all(0 <= int(l[9:]) <= 99 for l in lines if l.startswith('PROGRESS:'))
+        pkg_path = os.path.join(d, CONTENT_ID + '.pkg')
+        assert os.path.exists(pkg_path)
+        open(pf, 'w').close()
+        worker.run_job({'type': 'ps4pkg', 'mode': 'unpack', 'input': pkg_path, 'output_dir': os.path.join(d, 'u'), 'progress_file': pf})
+        lines = open(pf).read().splitlines()
+        assert lines[-1] == 'DONE' and os.path.isdir(os.path.join(d, 'u', CONTENT_ID)), lines[-3:]
+        open(pf, 'w').close()
+        worker.run_job({'type': 'ps4pkg', 'mode': 'shred', 'input': src, 'output_dir': d, 'progress_file': pf})
+        assert open(pf).read().startswith('ERROR:')
+        open(pf, 'w').close()
+        worker.run_job({'type': 'ps4pkg', 'mode': 'pack', 'input': os.path.join(d, 'nope'), 'output_dir': d, 'progress_file': pf})
+        lines = open(pf).read().splitlines()
+        assert lines[-1].startswith('ERROR:') and 'param.sfo' in lines[-1] and 'DONE' not in lines, lines
+
+
 if __name__ == '__main__':
     import time
     tests = [v for k, v in sorted(globals().items()) if k.startswith('test_')]
