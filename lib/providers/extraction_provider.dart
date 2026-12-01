@@ -466,6 +466,45 @@ class ExtractionNotifier extends StateNotifier<ExtractionState> {
     }
   }
 
+  Future<void> ps4Pkg({
+    required String taskId,
+    required String mode,
+    required String input,
+    required String outputDir,
+  }) async {
+    final tasks = Map<String, ExtractionTaskState>.from(state.tasks);
+    tasks[taskId] = ExtractionTaskState(taskId: taskId, status: ExtractionStatus.extracting, progress: 0.0);
+    state = state.copyWith(tasks: tasks, isExtracting: _hasActiveExtractions(tasks));
+    gameStateManager.updateExtractionState(taskId, ExtractionStatus.extracting, 0.0);
+
+    final verb = mode == 'pack' ? 'Packing' : 'Unpacking';
+    final name = path.basename(input);
+    var status = '';
+    await ExtractionService.startNotification(taskId, verb, '$verb $name...');
+
+    try {
+      await NszService.ps4Pkg(
+        mode: mode,
+        input: input,
+        outputDir: outputDir,
+        onProgress: (progress) {
+          _updateProgress(taskId, progress);
+          ExtractionService.updateNotification('$verb $name: $status ${(progress * 100).round()}%');
+        },
+        onStatus: (s) {
+          status = s;
+          _updateNote(taskId, s);
+        },
+      );
+      _onConversionCompleted(taskId);
+    } catch (e) {
+      debugPrint('PS4 PKG $mode error: $e');
+      _onNszError(taskId, e.toString());
+    } finally {
+      ExtractionService.endNotification(taskId);
+    }
+  }
+
   /// Forgets a task's progress entry (a cancelled failed task).
   void removeTask(String taskId) {
     final tasks = Map<String, ExtractionTaskState>.from(state.tasks)..remove(taskId);
@@ -531,6 +570,14 @@ class ExtractionNotifier extends StateNotifier<ExtractionState> {
       final queueNotifier = _ref.read(taskQueueProvider.notifier);
       queueNotifier.enqueue(taskId, TaskType.extraction, {'taskId': taskId});
     }
+  }
+
+  void _updateNote(String taskId, String note) {
+    final tasks = Map<String, ExtractionTaskState>.from(state.tasks);
+    final currentTask = tasks[taskId];
+    if (currentTask == null) return;
+    tasks[taskId] = currentTask.copyWith(note: note);
+    state = state.copyWith(tasks: tasks);
   }
 
   void _updateProgress(String taskId, double progress) {
