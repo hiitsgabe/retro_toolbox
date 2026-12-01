@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'python_app'))
 
-from ps4pkg import crypto, keys  # noqa: E402
+from ps4pkg import crypto, keys, sfo  # noqa: E402
 
 
 def test_keysets_consistent():
@@ -85,6 +85,41 @@ def test_compute_keys_len():
     cid, pc = 'UP0000-TEST00000_00-0000000000000000', '0' * 32
     k0, k1 = crypto.compute_keys(cid, pc, 0), crypto.compute_keys(cid, pc, 1)
     assert len(k0) == 32 and k0 != k1
+
+
+def _gd_sfo(content_id='UP0000-TEST00000_00-0000000000000000', category='gd'):
+    s = sfo.ParamSfo()
+    s.set_int('APP_TYPE', 4)
+    s.set_str('APP_VER', '01.00', 8)
+    s.set_int('ATTRIBUTE', 0)
+    s.set_str('CATEGORY', category, 4)
+    s.set_str('CONTENT_ID', content_id, 48)
+    s.set_int('DOWNLOAD_DATA_SIZE', 0)
+    s.set_str('FORMAT', 'obs', 4)
+    s.set_int('PARENTAL_LEVEL', 1)
+    s.set_str('TITLE', 'Title', 128)
+    s.set_str('TITLE_ID', content_id[7:16], 12)
+    s.set_int('SYSTEM_VER', 0)
+    s.set_str('VERSION', '01.00', 8)
+    return s
+
+
+def test_sfo_roundtrip():
+    s = _gd_sfo()
+    data = s.serialize()
+    assert data[:4] == b'\0PSF'
+    back = sfo.ParamSfo.parse(data)
+    assert back.values == s.values
+    assert back.get('CONTENT_ID') == 'UP0000-TEST00000_00-0000000000000000'
+    assert back.get('APP_TYPE') == 4 and back.get('MISSING') is None
+    assert back.serialize() == data
+    assert list(back.values) == sorted(back.values)
+
+
+def test_sfo_major_param_string():
+    s = _gd_sfo()
+    s.set_int('PUBTOOLVER', 0x02890000)
+    assert s.major_param_string() == 'ATTRIBUTE0x00000000CATEGORYgdFORMATobsPUBTOOLVER0x02890000'
 
 
 if __name__ == '__main__':
