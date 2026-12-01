@@ -166,6 +166,18 @@ void main() {
     expect(task.params['outputDir'], '/roms/ps4');
   });
 
+  testWidgets('PS4 PKG: a finished job names the folder it wrote to, not a guessed file name', (t) async {
+    QueuedTask done(String mode) => QueuedTask(id: 'a', type: TaskType.ps4Pkg, status: TaskQueueStatus.completed, createdAt: DateTime(2026),
+        params: {'mode': mode, 'input': mode == 'pack' ? '/roms/ps4/MyGame' : '/roms/ps4/renamed.pkg', 'outputDir': '/roms/out'});
+    await open(t, const Ps4PkgScreen(), tasks: [done('pack')]);
+    expect(find.text('Saved a .pkg in ROMs › out'), findsOneWidget);
+    expect(find.textContaining('MyGame.pkg'), findsNothing);
+
+    await open(t, const Ps4PkgScreen(), tasks: [done('unpack')]);
+    expect(find.text('Unpacked into ROMs › out'), findsOneWidget);
+    expect(find.textContaining('renamed'), findsNothing);
+  });
+
   testWidgets('CHD: a .chd extracts, and the button says so', (t) async {
     await open(t, ChdConvertScreen(chdmanAvailable: (_) async => true), picked: '/roms/psx/Crash.chd');
     await t.tap(find.text('Disc image'));

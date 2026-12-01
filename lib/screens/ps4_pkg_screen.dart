@@ -96,9 +96,8 @@ class _Ps4PkgScreenState extends ConsumerState<Ps4PkgScreen> {
       ref.watch(extractionProvider),
       TaskType.ps4Pkg,
       name: (t) => p.basename('${t.params['input']}'),
-      saved: (t) => t.params['mode'] == 'pack'
-          ? savedIn('${p.basename('${t.params['input']}')}.pkg', '${t.params['outputDir']}')
-          : savedIn(p.basenameWithoutExtension('${t.params['input']}'), '${t.params['outputDir']}'),
+      // The real names come from the package's content ID, which only the worker sees.
+      saved: (t) => '${t.params['mode'] == 'pack' ? 'Saved a .pkg in' : 'Unpacked into'} ${pathParts('${t.params['outputDir']}').join(pathSeparator)}',
       failed: 'Could not process',
     );
   }

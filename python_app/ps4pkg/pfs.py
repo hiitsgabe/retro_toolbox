@@ -385,6 +385,8 @@ def fs_tree_from_folder(folder, exclude):
         for name in sorted(os.listdir(path)):
             full = os.path.join(path, name)
             child_rel = f'{rel}/{name}' if rel else name
+            if not name.isascii():
+                raise ValueError(f'File name is not ASCII: {child_rel}')
             if os.path.isdir(full):
                 fill(node.add(FsDir(name)), full, child_rel)
             elif not exclude(child_rel):

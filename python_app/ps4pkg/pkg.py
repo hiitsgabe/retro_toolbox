@@ -2,6 +2,7 @@
 import datetime
 import hashlib
 import os
+import re
 import struct
 import time
 
@@ -22,6 +23,7 @@ _FLAGS1 = {E_DIGESTS: 0x40000000, E_KEYS: 0x60000000, E_IMAGE_KEY: 0xE0000000, E
            E_METAS: 0x60000000, E_NAMES: 0x40000000, E_LICENSE_DAT: 0x80000000, E_LICENSE_INFO: 0x80000000}
 _FLAGS2 = {E_IMAGE_KEY: 3 << 12, E_LICENSE_DAT: 3 << 12, E_LICENSE_INFO: 2 << 12}
 _BODY_OFFSET, _CHUNK = 0x2000, 0x10000
+_CONTENT_ID = re.compile(r'[A-Za-z0-9_-]{36}\Z')
 _SC_ENTRIES = (E_KEYS, E_IMAGE_KEY, E_GENERAL_DIGESTS, E_METAS, E_DIGESTS)
 _GENERAL = {'content': 1 << 1, 'game': 1 << 2, 'header': 1 << 3, 'system': 1 << 4, 'major_param': 1 << 5, 'param': 1 << 6}
 _MANIFEST_XML = b'\xef\xbb\xbf' + (
@@ -120,7 +122,9 @@ class PkgReader:
         self.flags, = struct.unpack_from('>I', hdr, 4)
         self.entry_count, self.sc_entry_count, _, self.entry_table_offset, self.main_ent_data_size, self.body_offset, self.body_size = \
             struct.unpack_from('>IHHIIQQ', hdr, 0x10)
-        self.content_id = hdr[0x40:0x70].split(b'\0')[0].decode('ascii')
+        self.content_id = hdr[0x40:0x70].split(b'\0')[0].decode('ascii', 'replace')
+        if not _CONTENT_ID.match(self.content_id):
+            raise ValueError('Not a PS4 PKG (bad content ID)')
         self.drm_type, self.content_type, self.content_flags, self.promote_size = struct.unpack_from('>IIII', hdr, 0x70)
         self.sc_entries1_hash, self.sc_entries2_hash, self.digest_table_hash, self.body_digest = \
             (hdr[o:o + 32] for o in (0x100, 0x120, 0x140, 0x160))

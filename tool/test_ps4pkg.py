@@ -381,6 +381,44 @@ def test_unpack_rejects_non_fake():
         assert not os.path.exists(os.path.join(out, CONTENT_ID))
 
 
+def test_unpack_rejects_bad_content_id():
+    with tempfile.TemporaryDirectory() as d:
+        path = pack(_game_folder(d), d, lambda p: None, lambda s: None)
+        with open(path, 'r+b') as fh:
+            fh.seek(0x40)
+            fh.write(b'../../escaped-X'.ljust(36, b'A') + bytes(12))
+        out = os.path.join(d, 'out', 'deep')
+        os.makedirs(out)
+        try:
+            unpack(path, out, lambda p: None, lambda s: None)
+            assert False, 'expected ValueError'
+        except ValueError as e:
+            assert 'Not a PS4 PKG' in str(e), e
+        assert os.listdir(out) == [] and not os.path.exists(os.path.join(d, 'escaped-X'))
+        with open(path, 'r+b') as fh:
+            fh.seek(0x40)
+            fh.write(b'\xff' * 36)
+        try:
+            unpack(path, out, lambda p: None, lambda s: None)
+            assert False, 'expected ValueError'
+        except ValueError as e:
+            assert 'Not a PS4 PKG' in str(e), e
+
+
+def test_pack_rejects_non_ascii_name():
+    with tempfile.TemporaryDirectory() as d:
+        src = _game_folder(d, files=dict(GAME_FILES, **{'data/caf\u00e9.bin': b'x'}))
+        out = os.path.join(d, 'out')
+        os.makedirs(out)
+        statuses = []
+        try:
+            pack(src, out, lambda p: None, statuses.append)
+            assert False, 'expected ValueError'
+        except ValueError as e:
+            assert 'caf\u00e9.bin' in str(e) and 'ASCII' in str(e), e
+        assert os.listdir(out) == [] and 'Writing files' not in statuses
+
+
 def test_worker_job():
     import main as worker
     with tempfile.TemporaryDirectory() as d:
