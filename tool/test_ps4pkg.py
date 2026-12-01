@@ -3,14 +3,16 @@
 Needs pycryptodome. Set PS4PKG_BIG=1 to also time a 64 MiB pack.
 """
 import hashlib
+import io
 import os
 import random
 import struct
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'python_app'))
 
-from ps4pkg import crypto, keys, sfo  # noqa: E402
+from ps4pkg import crypto, keys, pfs, sfo  # noqa: E402
 
 
 def test_keysets_consistent():
@@ -120,6 +122,105 @@ def test_sfo_major_param_string():
     s = _gd_sfo()
     s.set_int('PUBTOOLVER', 0x02890000)
     assert s.major_param_string() == 'ATTRIBUTE0x00000000CATEGORYgdFORMATobsPUBTOOLVER0x02890000'
+
+
+def _write_tree(root, files):
+    for rel, data in files.items():
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'wb') as f:
+            f.write(data)
+
+
+def _read_all(reader):
+    return {f.path: reader.read_bytes(f) for f in reader.files()}
+
+
+def _file_reader(path):
+    fh = open(path, 'rb')
+
+    def read_at(off, n):
+        fh.seek(off)
+        return fh.read(n)
+    return read_at
+
+
+INNER_FILES = {
+    'a.bin': b'A' * 100,
+    'sub/b.bin': bytes(range(256)) * 4096,
+    'sce_sys/param.sfo': b'\0PSF' + bytes(60),
+}
+
+
+def test_pfs_inner_roundtrip():
+    with tempfile.TemporaryDirectory() as d:
+        _write_tree(os.path.join(d, 'src'), INNER_FILES)
+        root = pfs.fs_tree_from_folder(os.path.join(d, 'src'), lambda rel: False)
+        b = pfs.PfsBuilder(root, sign=False, encrypt=False, file_time=1363348800)
+        out = os.path.join(d, 'inner.dat')
+        with open(out, 'w+b') as fh:
+            fh.truncate(b.size())
+            b.write(fh, 0, lambda phase, frac: None)
+        assert os.path.getsize(out) == b.size() and b.size() % pfs.BLOCK == 0
+        got = _read_all(pfs.PfsReader(_file_reader(out)))
+        assert got == INNER_FILES, sorted(got)
+
+
+def test_pfs_outer_roundtrip():
+    ekpfs, seed = b'\x11' * 32, bytes(16)
+    with tempfile.TemporaryDirectory() as d:
+        _write_tree(os.path.join(d, 'src'), INNER_FILES)
+        inner = pfs.PfsBuilder(pfs.fs_tree_from_folder(os.path.join(d, 'src'), lambda rel: False), sign=False, encrypt=False, file_time=1363348800)
+        root = pfs.FsDir('')
+        root.add(pfs.inner_as_pfsc_file(inner))
+        outer = pfs.PfsBuilder(root, sign=True, encrypt=True, ekpfs=ekpfs, seed=seed, file_time=1363348800)
+        out = os.path.join(d, 'outer.dat')
+        phases = []
+        with open(out, 'w+b') as fh:
+            fh.truncate(outer.size())
+            outer.write(fh, 0, lambda phase, frac: phases.append(phase))
+        assert {'write', 'sign', 'encrypt'} <= set(phases)
+        read_at = _file_reader(out)
+        assert read_at(0x370, 16) == seed
+        r = pfs.PfsReader(read_at, ekpfs=ekpfs)
+        files = r.files()
+        assert [f.path for f in files] == ['pfs_image.dat']
+        img = files[0]
+        pfsc = pfs.PfscReader(lambda off, n: r.read_range(img, off, n))
+        got = _read_all(pfs.PfsReader(pfsc.read_at))
+        assert got == INNER_FILES, sorted(got)
+        sign_key = crypto.pfs_sign_key(ekpfs, seed)
+        checked = 0
+        for ino in r.dinodes:
+            for blk, sig in zip(ino.db, ino.db_sig):
+                if blk > 0 and sig != bytes(32):
+                    assert crypto.hmac_sha256(sign_key, r.read_block(blk)) == sig, blk
+                    checked += 1
+        assert checked >= 3, checked
+
+
+def test_fpt_collision():
+    import itertools
+    seen = {}
+    pair = None
+    for n in (''.join(t) for k in (1, 2, 3) for t in itertools.product('abcdefghijklmnopqrstuvwxyz0123456789', repeat=k)):
+        h = pfs.fpt_hash('/' + n)
+        if h in seen and seen[h].upper() != n.upper():
+            pair = (seen[h], n)
+            break
+        seen.setdefault(h, n)
+    assert pair, 'no collision found'
+    files = {pair[0]: b'first', pair[1]: b'second'}
+    with tempfile.TemporaryDirectory() as d:
+        _write_tree(os.path.join(d, 'src'), files)
+        b = pfs.PfsBuilder(pfs.fs_tree_from_folder(os.path.join(d, 'src'), lambda rel: False), sign=False, encrypt=False, file_time=0)
+        out = os.path.join(d, 'img.dat')
+        with open(out, 'w+b') as fh:
+            fh.truncate(b.size())
+            b.write(fh, 0, lambda phase, frac: None)
+        r = pfs.PfsReader(_file_reader(out))
+        assert _read_all(r) == files
+        assert 'collision_resolver' in r.superroot_names()
 
 
 if __name__ == '__main__':
