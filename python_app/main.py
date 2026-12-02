@@ -1107,6 +1107,29 @@ def run_sports(job):
         _report(progress_file, f'ERROR:{e}')
 
 
+def run_ps4pkg(job):
+    """Unpack a PS4 fake PKG to a folder, or pack a folder into one."""
+    progress_file = job.get('progress_file')
+    mode, src, out_dir = job.get('mode'), job.get('input'), job.get('output_dir')
+    if mode not in ('unpack', 'pack') or not src or not out_dir:
+        _report(progress_file, 'ERROR:ps4pkg job needs mode unpack|pack, input and output_dir')
+        return
+    last = [-1]
+
+    def on_progress(frac):
+        pct = min(99, int(frac * 100))
+        if pct != last[0]:
+            last[0] = pct
+            _report(progress_file, f'PROGRESS:{pct}')
+    try:
+        import ps4pkg
+        os.makedirs(out_dir, exist_ok=True)
+        (ps4pkg.unpack if mode == 'unpack' else ps4pkg.pack)(src, out_dir, on_progress, lambda s: _report(progress_file, f'STATUS:{s}'))
+        _report(progress_file, 'DONE')
+    except Exception as e:
+        _report(progress_file, f'ERROR:{e}')
+
+
 def run_job(job):
     """Run one job described by a dict, reporting via its progress_file.
 
@@ -1116,6 +1139,8 @@ def run_job(job):
     """
     if job.get('type') == '3dsconv':
         return run_3dsconv(job)
+    if job.get('type') == 'ps4pkg':
+        return run_ps4pkg(job)
     if job.get('type') in SPORTS_TYPES:
         return run_sports(job)
 

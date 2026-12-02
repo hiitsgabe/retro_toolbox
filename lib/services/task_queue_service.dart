@@ -168,6 +168,15 @@ class TaskQueueService {
         case TaskType.cia3dsConversion:
           await _executeCia3dsConversionTask(ref, task, notifier);
           break;
+        case TaskType.ps4Pkg:
+          // Fire and forget — ps4Pkg manages its own queue-status updates.
+          ref.read(extractionProvider.notifier).ps4Pkg(
+                taskId: task.params['taskId'] as String,
+                mode: task.params['mode'] as String,
+                input: task.params['input'] as String,
+                outputDir: task.params['outputDir'] as String,
+              );
+          break;
         case TaskType.fileCopy:
           final move = task.params['move'] as bool? ?? false;
           ref.read(extractionProvider.notifier).fileTask(

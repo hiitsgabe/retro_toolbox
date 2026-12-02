@@ -11,11 +11,15 @@ class ExtractionTaskState {
   final double progress;
   final String? error;
 
+  /// The phase the job is in ("Encrypting"), shown beside the percent.
+  final String? note;
+
   const ExtractionTaskState({
     required this.taskId,
     this.status = ExtractionStatus.idle,
     this.progress = 0.0,
     this.error,
+    this.note,
   });
 
   ExtractionTaskState copyWith({
@@ -23,12 +27,14 @@ class ExtractionTaskState {
     ExtractionStatus? status,
     double? progress,
     String? error,
+    String? note,
   }) {
     return ExtractionTaskState(
       taskId: taskId ?? this.taskId,
       status: status ?? this.status,
       progress: progress ?? this.progress,
       error: error ?? this.error,
+      note: note ?? this.note,
     );
   }
 }

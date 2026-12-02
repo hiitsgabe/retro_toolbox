@@ -23,6 +23,7 @@ import 'package:retro_toolbox/screens/jdkv_server_screen.dart';
 import 'package:retro_toolbox/screens/smb_screen.dart';
 import 'package:retro_toolbox/screens/ftp_screen.dart';
 import 'package:retro_toolbox/screens/nsz_decompress_screen.dart';
+import 'package:retro_toolbox/screens/ps4_pkg_screen.dart';
 import 'package:retro_toolbox/screens/steam_shortcut_screen.dart';
 import 'package:retro_toolbox/screens/add_catalog_source_screen.dart';
 import 'package:retro_toolbox/screens/collection_clean_screen.dart';
@@ -301,6 +302,15 @@ class _MenuScreenState extends ConsumerState<MenuScreen> {
               accentColor: const Color(0xFF9C4DA0),
               onTap: () => _push(const CiaConvertScreen()),
             ),
+          MenuTile(
+            id: 'ps4-pkg',
+            label: 'PS4 PKG',
+            area: AppArea.tools,
+            pixelIcon: PixelIcons.fpkgi,
+            icon: Icons.inventory_2,
+            accentColor: const Color(0xFF3B6FB5),
+            onTap: () => _push(const Ps4PkgScreen()),
+          ),
         ])),
       ),
       MenuTile(

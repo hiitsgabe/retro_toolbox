@@ -14,6 +14,7 @@ import 'package:retro_toolbox/providers/task_queue_provider.dart';
 import 'package:retro_toolbox/screens/chd_convert_screen.dart';
 import 'package:retro_toolbox/screens/cia_convert_screen.dart';
 import 'package:retro_toolbox/screens/nsz_decompress_screen.dart';
+import 'package:retro_toolbox/screens/ps4_pkg_screen.dart';
 import 'package:retro_toolbox/screens/rar_decompress_screen.dart';
 import 'package:retro_toolbox/widgets/common/dpad_scope.dart';
 import 'package:retro_toolbox/widgets/kit/kit.dart';
@@ -39,6 +40,8 @@ class _Picker extends FilePicker with MockPlatformInterfaceMixin {
     bool readSequential = false,
   }) async =>
       FilePickerResult([PlatformFile(name: path.split('/').last, size: 0, path: path)]);
+  @override
+  Future<String?> getDirectoryPath({String? dialogTitle, bool lockParentWindow = false, String? initialDirectory}) async => path;
 }
 
 /// A task list that only records: enqueued tasks wait there, as in the app
@@ -61,6 +64,7 @@ final _tools = <_Tool>[
   (name: '3DS to CIA', screen: () => const CiaConvertScreen(), type: TaskType.cia3dsConversion, file: '/roms/3ds/Pocket Beasts X.3ds', slot: '3DS image', primary: 'Convert to CIA'),
   (name: 'NSZ', screen: () => const NszDecompressScreen(), type: TaskType.nszDecompression, file: '/roms/switch/Cascade.nsz', slot: 'NSZ file', primary: 'Unpack to NSP'),
   (name: 'Rar', screen: () => const RarDecompressScreen(), type: TaskType.archiveExtraction, file: '/roms/snes/pack.zip', slot: 'Archive', primary: 'Extract'),
+  (name: 'PS4 PKG', screen: () => const Ps4PkgScreen(), type: TaskType.ps4Pkg, file: '/roms/ps4/CUSA00001.pkg', slot: 'PKG file', primary: 'Unpack PKG'),
 ];
 
 void main() {
@@ -133,7 +137,7 @@ void main() {
     });
 
     testWidgets('${tool.name}: a finished task in the task list shows as done, a failed one as an error', (t) async {
-      final params = {'inputPath': tool.file, 'nszFilePath': tool.file, 'archivePath': tool.file, 'outputDir': '/roms/out'};
+      final params = {'inputPath': tool.file, 'nszFilePath': tool.file, 'archivePath': tool.file, 'input': tool.file, 'outputDir': '/roms/out'};
       await open(t, tool.screen(), tasks: [QueuedTask(id: 'a', type: tool.type, status: TaskQueueStatus.completed, params: params, createdAt: DateTime(2026))]);
       expect(find.descendant(of: find.byKey(const ValueKey('kit-status-done')), matching: find.textContaining('ROMs › out')), findsOneWidget);
 
@@ -142,6 +146,37 @@ void main() {
       expect(find.text('raw error'), findsNothing, reason: 'the raw error is behind Details');
     });
   }
+
+  testWidgets('PS4 PKG: Pack mode asks for a folder and queues a pack job', (t) async {
+    final queue = await open(t, const Ps4PkgScreen(), picked: '/roms/ps4/CUSA00001');
+    await t.tap(find.text('Pack'));
+    await t.pumpAndSettle();
+    expect(find.text('Game folder'), findsOneWidget);
+    expect(find.text('PKG file'), findsNothing);
+    expect(primaryLabel(t), 'Pack to PKG');
+
+    await t.tap(find.text('Game folder'));
+    await t.pumpAndSettle();
+    await t.tap(primary);
+    await t.pumpAndSettle();
+    final task = queue.state.tasks.single;
+    expect(task.type, TaskType.ps4Pkg);
+    expect(task.params['mode'], 'pack');
+    expect(task.params['input'], '/roms/ps4/CUSA00001');
+    expect(task.params['outputDir'], '/roms/ps4');
+  });
+
+  testWidgets('PS4 PKG: a finished job names the folder it wrote to, not a guessed file name', (t) async {
+    QueuedTask done(String mode) => QueuedTask(id: 'a', type: TaskType.ps4Pkg, status: TaskQueueStatus.completed, createdAt: DateTime(2026),
+        params: {'mode': mode, 'input': mode == 'pack' ? '/roms/ps4/MyGame' : '/roms/ps4/renamed.pkg', 'outputDir': '/roms/out'});
+    await open(t, const Ps4PkgScreen(), tasks: [done('pack')]);
+    expect(find.text('Saved a .pkg in ROMs › out'), findsOneWidget);
+    expect(find.textContaining('MyGame.pkg'), findsNothing);
+
+    await open(t, const Ps4PkgScreen(), tasks: [done('unpack')]);
+    expect(find.text('Unpacked into ROMs › out'), findsOneWidget);
+    expect(find.textContaining('renamed'), findsNothing);
+  });
 
   testWidgets('CHD: a .chd extracts, and the button says so', (t) async {
     await open(t, ChdConvertScreen(chdmanAvailable: (_) async => true), picked: '/roms/psx/Crash.chd');

@@ -42,7 +42,7 @@ StatusPanel toolTaskStatus(
         if (active(t) || shown.contains(t))
           switch (t.status) {
             TaskQueueStatus.waiting => WorkItem(name(t), state: WorkState.queued),
-            TaskQueueStatus.running => WorkItem(name(t), progress: _progress(work, t.id)),
+            TaskQueueStatus.running => WorkItem(name(t), progress: _progress(work, t.id), note: _note(work, t.id)),
             TaskQueueStatus.completed => WorkItem(name(t), state: WorkState.done),
             TaskQueueStatus.cancelled => WorkItem(name(t), state: WorkState.failed, note: 'cancelled'),
             TaskQueueStatus.failed => WorkItem(name(t), state: WorkState.failed),
@@ -68,6 +68,15 @@ StatusPanel toolTaskStatus(
 double? _progress(ExtractionState work, String id) {
   final v = work.getTaskState(id)?.progress ?? 0;
   return v > 0 ? v : null;
+}
+
+/// "Encrypting · 42%": the job's phase with its percent, the phase alone
+/// before any progress, nothing when the job reports no phases.
+String? _note(ExtractionState work, String id) {
+  final note = work.getTaskState(id)?.note;
+  if (note == null) return null;
+  final p = _progress(work, id);
+  return p == null ? note : '$note · ${(p * 100).round()}%';
 }
 
 /// The first line of a task's error, or why it stopped.

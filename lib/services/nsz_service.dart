@@ -1,7 +1,8 @@
 import 'package:retro_toolbox/services/python_worker.dart';
 
-/// NSZ decompression and 3DS→CIA conversion, run on the shared embedded-Python
-/// worker (see [PythonWorker] for the single-interpreter constraint).
+/// NSZ decompression, 3DS→CIA conversion and PS4 PKG packing, run on the shared
+/// embedded-Python worker (see [PythonWorker] for the single-interpreter
+/// constraint).
 class NszService {
   /// Decompresses an NSZ file to [outputDir] using the persistent Python worker.
   ///
@@ -42,5 +43,21 @@ class NszService {
           'ignore_encryption': ignoreEncryption,
         },
         onProgress: onProgress,
+      );
+
+  /// Unpacks a PS4 fake PKG ([mode] `unpack`, [input] a .pkg) or packs a game
+  /// folder into one ([mode] `pack`). [onStatus] gets the phase ("Encrypting").
+  static Future<void> ps4Pkg({
+    required String mode,
+    required String input,
+    required String outputDir,
+    required void Function(double progress) onProgress,
+    required void Function(String status) onStatus,
+  }) =>
+      PythonWorker.runJob(
+        tag: 'ps4pkg_${input.hashCode.abs()}',
+        job: {'type': 'ps4pkg', 'mode': mode, 'input': input, 'output_dir': outputDir},
+        onProgress: onProgress,
+        onStatus: onStatus,
       );
 }
