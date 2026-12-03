@@ -552,6 +552,9 @@ def _render_default_images(game_id, league, season, out_dir):
     if game_id == 'kgj-mlb-snes':
         import kgj_art
         return kgj_art.render_default_images(league, season, out_dir)
+    if game_id == 'kgj-wr-snes':
+        import kgj_wr_art
+        return kgj_wr_art.render_default_images(league, season, out_dir)
     import default_art
     return default_art.render_default_images(game_id, league, season, out_dir)
 

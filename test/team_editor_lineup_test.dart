@@ -46,6 +46,8 @@ void main() {
       expect(lineupWarnings('mvp-psp', ['SS', 'SS'], 9).single, contains('Only 2 position players'));
       final nine = [for (var i = 0; i < 9; i++) 'SS', 'SP'];
       expect(lineupWarnings('kgj-mlb-snes', nine, 9), isEmpty);
+      expect(lineupWarnings('kgj-wr-snes', squad, 9).single, contains('Only 7 position players: pitchers past the first 10'));
+      expect(lineupWarnings('kgj-wr-snes', nine, 9), isEmpty);
       expect(lineupWarnings('mvp-psp', nine, 9), isEmpty);
     });
 

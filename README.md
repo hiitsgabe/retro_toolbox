@@ -34,6 +34,7 @@ library inside the app; no terminal, no Python install.
 | International Superstar Soccer 2000 | N64 | Soccer |
 | International Superstar Soccer Deluxe | SNES | Soccer |
 | Ken Griffey Jr. Presents MLB | SNES | Baseball |
+| Ken Griffey Jr.'s Winning Run | SNES | Baseball |
 | NHL 94 | SNES | Hockey |
 | NHL 94 | Genesis | Hockey |
 | NBA Live 95 | Genesis | Basketball |

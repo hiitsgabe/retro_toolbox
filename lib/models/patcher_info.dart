@@ -276,6 +276,9 @@ const _gameSlotNames = {
     'boot': ('Boot screen', 'The licence screen at power-on, faded in and out.'),
     'title': ('Stadium', 'Behind the title and the menus; the logo, Griffey, PUSH START and the menu box sit over most of it.'),
   },
+  'kgj-wr-snes': {
+    'title': ('Title picture', 'The whole title picture, Griffey over the stadium; PRESS START and the credits are drawn over its lower third.'),
+  },
 };
 
 /// Display name and one-line description of a screen art slot, worded for

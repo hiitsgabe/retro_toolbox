@@ -202,6 +202,7 @@ def kit_photo_guide():
 _SLOT_PACKAGES = {
     'iss-snes': 'iss_snes', 'iss-deluxe-snes': 'iss_deluxe_snes',
     'nhl94-snes': 'nhl94_snes', 'nhl94-genesis': 'nhl94_genesis', 'kgj-mlb-snes': 'kgj_mlb_snes',
+    'kgj-wr-snes': 'kgj_wr_snes',
 }
 
 
@@ -405,5 +406,5 @@ def build_kits(game_id, out_dir, patcher, rom, slot, which=None, template=None):
 if __name__ == '__main__':
     import sys
     for game in ('we2002', 'pes2013-ps2', 'nhl07-psp', 'nhl05-ps2', 'iss-snes', 'iss-deluxe-snes', 'nhl94-snes', 'nhl94-genesis',
-                 'kgj-mlb-snes'):
+                 'kgj-mlb-snes', 'kgj-wr-snes'):
         print(*build(game, sys.argv[1], supports_kits=True))

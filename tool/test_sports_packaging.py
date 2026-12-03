@@ -579,19 +579,22 @@ def test_default_images_dispatch_by_game():
     we = types.ModuleType('default_art')
     we.render_default_images = lambda game, league, season, out: calls.append((game, league)) or {'boot': 'b'}
     nhl, kgj, ps2 = types.ModuleType('nhl94_art'), types.ModuleType('kgj_art'), types.ModuleType('nhl05_art')
+    wr = types.ModuleType('kgj_wr_art')
+    wr.render_default_images = lambda league, season, out: {'title': 'w'}
     gen = types.ModuleType('nhl94_genesis_art')
     nhl.render_default_images = lambda league, season, out: {'menu': 'm'}
     gen.render_default_images = lambda league, season, out: {'title': 'g'}
     kgj.render_default_images = lambda league, season, out: {'title': 's'}
     ps2.render_default_images = lambda league, season, out: {'legal': 'l'}
-    saved = {k: sys.modules.get(k) for k in ('pes_art', 'default_art', 'nhl94_art', 'nhl94_genesis_art', 'kgj_art', 'nhl05_art')}
+    saved = {k: sys.modules.get(k) for k in ('pes_art', 'default_art', 'nhl94_art', 'nhl94_genesis_art', 'kgj_art', 'kgj_wr_art', 'nhl05_art')}
     sys.modules.update({'pes_art': pes, 'default_art': we, 'nhl94_art': nhl, 'nhl94_genesis_art': gen,
-                        'kgj_art': kgj, 'nhl05_art': ps2})
+                        'kgj_art': kgj, 'kgj_wr_art': wr, 'nhl05_art': ps2})
     try:
         assert main._render_default_images('nhl94-snes', 'NHL', 2026, '/o') == {'menu': 'm'}
         assert main._render_default_images('nhl94-genesis', 'NHL', 2026, '/o') == {'title': 'g'}
         assert main._render_default_images('nhl05-ps2', 'NHL', 2026, '/o') == {'legal': 'l'}
         assert main._render_default_images('kgj-mlb-snes', 'MLB', 2026, '/o') == {'title': 's'}
+        assert main._render_default_images('kgj-wr-snes', 'MLB', 2026, '/o') == {'title': 'w'}
         assert main._render_default_images('pes2013-ps2', 'Liga', 2026, '/o') == {'title': 't'}
         assert main._render_default_images('we2002', 'Liga', 2026, '/o') == {'boot': 'b'}
         assert main._render_default_images('nhl94', 'Liga', 2026, '/o') == {'boot': 'b'}  # default_art decides
@@ -1021,6 +1024,7 @@ def test_nhl94_and_kgj_art_fill_every_slot_clear_of_the_game():
     NHL '94 wallpaper is dark under the menu text, which has no box."""
     import iss_art
     import kgj_art
+    import kgj_wr_art
     import nhl94_art
     import nhl94_genesis_art
     from PIL import Image, ImageChops
@@ -1029,7 +1033,7 @@ def test_nhl94_and_kgj_art_fill_every_slot_clear_of_the_game():
         x, y, w, h = a
         return x < g.x + g.w and g.x < x + w and y < g.y + g.h and g.y < y + h
 
-    for mod in (nhl94_art, nhl94_genesis_art, kgj_art):
+    for mod in (nhl94_art, nhl94_genesis_art, kgj_art, kgj_wr_art):
         slots = iss_art.slots(mod.PACKAGE)
         out = mod.render_default_images('X', 2026, tempfile.mkdtemp())
         assert sorted(out) == sorted(slots), (mod.__name__, sorted(out))
@@ -1064,6 +1068,7 @@ def test_nhl94_and_kgj_art_fill_every_slot_clear_of_the_game():
     assert iss_art.season_mark('MLB', '', 'BASEBALL') == 'BASEBALL'
     # Whatever the rosters file calls its league: the sport's own season.
     assert kgj_art._mark(2026) == '2026' and nhl94_art._mark(2026) == '26-27'
+    assert kgj_wr_art._mark(2026) == '2026'
     # NHL '94's title shows column 0 alone before the reveal: dark there, as
     # part of boards down both sides rather than a seam on the ice.
     title = _painted(nhl94_art, 'title', iss_art.slots('nhl94_snes')['title'])
@@ -1085,10 +1090,11 @@ def test_nhl94_and_kgj_templates_follow_the_library_slots():
     import templates
     from PIL import Image
     from retro_roster_patcher.games.kgj_mlb_snes.screens import SLOTS as KGJ
+    from retro_roster_patcher.games.kgj_wr_snes.screens import SLOTS as WR
     from retro_roster_patcher.games.nhl94_genesis.screens import SLOTS as GEN
     from retro_roster_patcher.games.nhl94_snes.screens import SLOTS as NHL
 
-    for game, slots in (('nhl94-snes', NHL), ('nhl94-genesis', GEN), ('kgj-mlb-snes', KGJ)):
+    for game, slots in (('nhl94-snes', NHL), ('nhl94-genesis', GEN), ('kgj-mlb-snes', KGJ), ('kgj-wr-snes', WR)):
         files = templates.files_for(game, False)
         assert [n for n, _, _ in files] == [f'{s.name}.png' for s in slots], game
         for (_, png, desc), s in zip(files, slots):

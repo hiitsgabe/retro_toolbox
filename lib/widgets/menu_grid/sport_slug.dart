@@ -53,6 +53,7 @@ const Map<String, String> _gameNames = {
   'nhl05-ps2': 'NHL 05',
   'nhl07-psp': 'NHL 07',
   'kgj-mlb-snes': 'Ken Griffey Jr. Presents MLB',
+  'kgj-wr-snes': "Ken Griffey Jr.'s Winning Run",
   'mvp-psp': 'MVP Baseball',
   'pes2013-ps2': 'PES 2013',
 };
@@ -95,6 +96,7 @@ const Map<String, GameRoster> _gameRosters = {
   'we2002': GameRoster(23, 11), // national squads hold 23; Master League keeps 14 or 15
   'nbalive95-genesis': GameRoster(12, 5),
   'kgj-mlb-snes': GameRoster(25, 9), // 25 roster, 9 batting lineup
+  'kgj-wr-snes': GameRoster(25, 9), // 15 batters and 10 pitchers, 9 batting lineup
   'mvp-psp': GameRoster(25, 9),
   // Hockey starts six: a goalie, a forward line and a defence pair.
   'nhl94-genesis': GameRoster(23, 6),
@@ -118,7 +120,7 @@ List<String> lineupWarnings(String gameId, List<String> positions, int starters)
       "Only $n players: blank 'PLAYER' records with no abilities fill the other ${starters - n} starting places."
     else if (!full && !gameSplitsPitchers(gameId))
       "Only $n players: the game's old players fill the other ${starters - n} starting places.",
-    if (gameId == 'kgj-mlb-snes' && batters < starters)
+    if (_isGriffey(gameId) && batters < starters)
       "Only $batters position players: pitchers past the first $pitchersStored, then the game's old players, "
           'fill the other ${starters - batters} lineup places.',
     if (gameId == 'mvp-psp' && batters < starters) 'Only $batters position players: the batting order is ${starters - batters} short.',
@@ -145,6 +147,7 @@ List<String> lineupWarnings(String gameId, List<String> positions, int starters)
 List<String> lineupNotes(String gameId) => [
       if (gameId == 'mvp-psp') 'At NL parks the DH sits, the hitters behind him move up, and the first starting pitcher bats ninth.',
       if (gameId == 'kgj-mlb-snes') 'The lineup bats in this order. NL clubs bat eight, and their pitcher bats ninth.',
+      if (gameId == 'kgj-wr-snes') 'The lineup bats in this order; with the DH off the game bats eight and its pitcher ninth.',
     ];
 
 /// What the Look step's Team logos switch draws, in [gameId]'s own terms.
@@ -152,6 +155,7 @@ String logosNote(String gameId) => '${switch (gameId) {
       'nhl94-snes' => "Draw each team's logo in the menus and at center ice, and on the title pucks while the cartridge's title stays.",
       'nhl94-genesis' => "Draw each team's logo on Game Setup and the team screens, and at center ice.",
       'kgj-mlb-snes' => "Draw each club's logo on team select, Today's Game and the season screens.",
+      'kgj-wr-snes' => "Draw each club's logo as the spinning coin of the intro, team select, the VS pick cube and the VS screen.",
       _ => "Draw each team's logo as its in-game flag.",
     }} Tap a crest on the Teams step to use your own PNG.';
 
@@ -174,7 +178,10 @@ String logosNote(String gameId) => '${switch (gameId) {
 
 /// What the editor calls the players who start: baseball's lineup is also the
 /// order they bat in.
-String startersLabel(String gameId) => gameId == 'kgj-mlb-snes' ? 'Batting order' : 'Starting lineup';
+String startersLabel(String gameId) => _isGriffey(gameId) ? 'Batting order' : 'Starting lineup';
+
+/// Both Griffey cartridges keep 15 batters and 10 pitchers a club.
+bool _isGriffey(String gameId) => gameId == 'kgj-mlb-snes' || gameId == 'kgj-wr-snes';
 
 /// NHL 94 keeps up to [counts] (goalies, forwards, defencemen; 2, 14 and 7
 /// when the slot's own are unknown), each taken in list order wherever they
@@ -199,11 +206,11 @@ bool gameStoresByPosition(String gameId) => gameId == 'nhl94-genesis' || gameId 
 /// Leftovers fill a short block: KGJ bats spare pitchers on the bench and
 /// pitches spare batters in relief; MVP benches spare batters and puts spare
 /// pitchers in long relief.
-bool gameSplitsPitchers(String gameId) => gameId == 'kgj-mlb-snes' || gameId == 'mvp-psp';
+bool gameSplitsPitchers(String gameId) => _isGriffey(gameId) || gameId == 'mvp-psp';
 
 /// The section a baseball game puts its leftover players in, by the first
 /// leftover's role.
-String leftoverSection(String gameId, {required bool pitcher}) => gameId == 'kgj-mlb-snes'
+String leftoverSection(String gameId, {required bool pitcher}) => _isGriffey(gameId)
     ? (pitcher ? 'Bench (bats)' : 'Bullpen (pitches)')
     : (pitcher ? 'Bullpen (long relief)' : 'Bench');
 const battersStored = 15, pitchersStored = 10, rotationSize = 5;
@@ -246,6 +253,7 @@ const Map<String, List<String>> _searchTerms = {
   'nhl05-ps2': ['NHL 2005', 'NHL 05'],
   'nhl07-psp': ['NHL 07', 'NHL 2007'],
   'kgj-mlb-snes': ['Ken Griffey Jr. Presents Major League Baseball'],
+  'kgj-wr-snes': ["Ken Griffey Jr.'s Winning Run", 'Winning Run'],
   'mvp-psp': ['MVP Baseball'],
   'pes2013-ps2': ['pro evolution soccer 2013', 'pes 2013', 'world soccer winning eleven 2013'],
 };
@@ -262,6 +270,7 @@ const Map<String, List<String>> _romExtensions = {
   'iss-deluxe-snes': ['.sfc', '.smc', '.zip'],
   'nhl94-snes': ['.sfc', '.smc', '.zip'],
   'kgj-mlb-snes': ['.sfc', '.smc', '.zip'],
+  'kgj-wr-snes': ['.sfc', '.smc', '.zip'],
   'we2002': ['.cue', '.chd', '.iso', '.bin', '.zip'],
   'nbalive95-genesis': ['.md', '.gen', '.bin', '.zip'],
   'nhl94-genesis': ['.md', '.gen', '.bin', '.zip'],
@@ -309,6 +318,9 @@ const Map<String, String> _romExpectations = {
   'kgj-mlb-snes':
       'Ken Griffey Jr. Presents MLB (SNES). A .sfc or .smc file. '
       'A 512-byte copier header is handled automatically.',
+  'kgj-wr-snes':
+      "Ken Griffey Jr.'s Winning Run (SNES, USA). The 4 MiB .sfc or .smc dump; "
+      'a 512-byte copier header is handled automatically. The patched ROM is 8 MiB (ExHiROM).',
   'mvp-psp':
       'MVP Baseball (PSP). A .iso or .chd disc image (USA). Use your own dump.',
   'pes2013-ps2':

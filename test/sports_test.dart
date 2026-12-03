@@ -96,10 +96,14 @@ void main() {
     expect(imageSlotLabel('menu', 'nhl94-genesis').$1, 'Game Setup');
     expect(imageSlotLabel('title', 'nhl94-genesis').$2, contains('NHL HOCKEY 94'));
     expect(imageSlotLabel('title', 'kgj-mlb-snes').$1, 'Stadium');
+    expect(imageSlotLabel('title', 'kgj-wr-snes').$1, 'Title picture');
     expect(imageSlotLabel('boot', 'kgj-mlb-snes').$2, contains('licence screen'));
     expect(logosNote('nhl94-snes'), contains('center ice'));
     expect(logosNote('nhl94-snes'), contains("while the cartridge's title stays"));
     expect(logosNote('kgj-mlb-snes'), contains("Today's Game"));
+    expect(logosNote('kgj-wr-snes'), contains('spinning coin'));
+    expect(startersLabel('kgj-wr-snes'), 'Batting order');
+    expect(gameSplitsPitchers('kgj-wr-snes'), isTrue);
     expect(logosNote('we2002'), contains('in-game flag'));
   });
 
