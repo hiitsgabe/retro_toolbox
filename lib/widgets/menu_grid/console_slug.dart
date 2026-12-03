@@ -72,7 +72,7 @@ const Set<String> _bundledLogos = {
   'xbox360', 'pcengine', 'neogeo', 'ngp', 'arcade', 'atari2600', 'atari7800',
   'atarilynx', 'atarijaguar', '3do', 'colecovision', 'intellivision', 'msx', 'c64',
   'amiga', 'wonderswan', 'switch2', 'ps5', 'xboxone',
-  'xboxseries',
+  'xboxseries', 'android',
 };
 
 /// Per-console accent color, keyed by iconic hardware identity (not brand
@@ -132,4 +132,5 @@ const Map<String, Color> _slugColors = {
   'c64': Color(0xFF4A57C4), // C64 blue
   'amiga': Color(0xFFC0392B), // boing red
   'wonderswan': Color(0xFF4A6FA5),
+  'android': Color(0xFF2E9E4F),
 };

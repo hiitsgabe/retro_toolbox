@@ -52,6 +52,8 @@ void main() {
     expect(consoleLogoAsset(console('PlayStation 5')), 'assets/console_art/ps5_logo.svg');
     expect(consoleLogoAsset(console('Xbox One')), 'assets/console_art/xboxone_logo.svg');
     expect(consoleLogoAsset(console('Xbox Series X')), 'assets/console_art/xboxseries_logo.svg');
+    expect(consoleLogoAsset(console('Android', platform: 'android')), 'assets/console_art/android_logo.svg');
+    expect(consoleBrandColor(console('Android', platform: 'android')), isNotNull);
   });
 
   test('servers detect by platform', () {

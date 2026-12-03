@@ -92,6 +92,7 @@ const List<MapEntry<String, List<String>>> _rules = [
   MapEntry('amiga', ['amiga']),
   MapEntry('wonderswan', ['wonderswan', 'wonder swan', 'wswan']),
   MapEntry('arcade', ['arcade', 'mame', 'fbneo', 'fba']),
+  MapEntry('android', ['android']),
 ];
 
 /// Every slug the keyword rules can produce. A launch preset may only name
