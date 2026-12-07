@@ -100,6 +100,26 @@ void main() {
     expect(odin.key, thor.key);
   });
 
+  test('writing a new name into a folder listed this round lists nothing again', () async {
+    final b = backend();
+    await b.write('units/stardew-valley/Farm_1/a.json', [1]);
+    await b.list('units/stardew-valley/Farm_1');
+    drive.log.clear();
+    await b.write('units/stardew-valley/Farm_1/b.zip', [2]);
+    expect(drive.log.where((l) => l.startsWith('GET')), isEmpty);
+    expect(await b.read('units/stardew-valley/Farm_1/b.zip'), [2]);
+  });
+
+  test('the hub folder is found by name, not by paging through the whole My Drive root', () async {
+    for (var i = 0; i < 5; i++) {
+      drive.add('junk$i.txt', parent: 'root', bytes: [i]);
+    }
+    await backend().write('hub.json', [1]);
+    drive.log.clear();
+    expect(await backend().list(''), hasLength(1));
+    expect(drive.log.where((l) => l.startsWith('GET')), hasLength(2), reason: 'one lookup of the hub folder, one listing of it');
+  });
+
   test('a rewrite updates the same Drive file instead of adding a copy', () async {
     final b = backend();
     await b.write('README.txt', utf8.encode('one'));

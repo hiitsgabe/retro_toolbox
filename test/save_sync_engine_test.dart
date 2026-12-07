@@ -18,6 +18,35 @@ import 'save_sync_support.dart';
 
 const seaOfStarsPkg = 'com.playdigious.seaofstars';
 
+/// Counts the folders listed, to show what a push costs in round trips.
+class ListCountingBackend implements HubBackend {
+  ListCountingBackend(this.inner);
+
+  final HubBackend inner;
+  final lists = <String>[];
+
+  @override
+  String get id => inner.id;
+
+  @override
+  Future<bool> placeExists() => inner.placeExists();
+
+  @override
+  Future<List<HubEntry>> list(String dir) {
+    lists.add(dir);
+    return inner.list(dir);
+  }
+
+  @override
+  Future<List<int>> read(String path) => inner.read(path);
+
+  @override
+  Future<void> write(String path, List<int> bytes) => inner.write(path, bytes);
+
+  @override
+  Future<void> delete(String path) => inner.delete(path);
+}
+
 /// Passes every command to [inner] except a `test` probe of a path under
 /// [dead], which gets no answer, the way a dropped Shizuku bridge fails.
 class DeadProbeShell implements PrivilegedShell {
@@ -91,6 +120,48 @@ void main() {
     expect((await a.status(stardew)).units['Farm_1']!.plan, isA<PullPlan>());
     await a.pull(stardew);
     expect(thor.farm('Farm_1'), contains('day 2'));
+  });
+
+  test('a push lists each unit folder twice (status and prune) and the recipe folder once per process', () async {
+    final d = TestDevice(p.join(tmp.path, 'thor'), 'AYN Thor');
+    d.makeSavesFolder();
+    final counting = ListCountingBackend(FolderBackend(Directory(hubDir)));
+    final hub = Hub(counting);
+    await hub.open(deviceId: 'thor-7f3a', create: true);
+    final e = SaveSyncEngine(shell: d.shell, hub: hub, state: SyncState(MemoryStore()), paths: d.paths, deviceId: 'thor-7f3a', deviceName: 'AYN Thor', clock: () => DateTime.utc(2026, 11, 10, 22, 1));
+    d.writeFarm('Farm_1', 'day 1');
+    counting.lists.clear();
+    expect(await e.push(stardew), ['Farm_1: pushed']);
+    expect(counting.lists.where((x) => x == 'units/stardew-valley/Farm_1'), hasLength(2));
+    final recipeLists = counting.lists.where((x) => x.startsWith('recipes')).length;
+    d.writeFarm('Farm_1', 'day 2');
+    counting.lists.clear();
+    expect(await e.push(stardew), ['Farm_1: pushed']);
+    expect(counting.lists.where((x) => x == 'units/stardew-valley/Farm_1'), hasLength(2));
+    expect(counting.lists.where((x) => x.startsWith('recipes')), isEmpty, reason: 'the same recipe body was published moments ago; $recipeLists listings the first time');
+  });
+
+  test('after a push or pull, a status from memory needs no hub listing and shows the unit up to date', () async {
+    final thor = TestDevice(p.join(tmp.path, 'thor'), 'AYN Thor');
+    thor.makeSavesFolder();
+    final counting = ListCountingBackend(FolderBackend(Directory(hubDir)));
+    final hub = Hub(counting);
+    await hub.open(deviceId: 'thor-7f3a', create: true);
+    var minute = 0;
+    final a = SaveSyncEngine(shell: thor.shell, hub: hub, state: SyncState(MemoryStore()), paths: thor.paths, deviceId: 'thor-7f3a', deviceName: 'AYN Thor', clock: () => DateTime.utc(2026, 11, 10, 22, minute++));
+    thor.writeFarm('Farm_1', 'day 1');
+    expect(await a.push(stardew), ['Farm_1: pushed']);
+    counting.lists.clear();
+    final after = await a.status(stardew, hubFromMemory: true);
+    expect(counting.lists, isEmpty);
+    expect(after.units['Farm_1']!.plan, isA<UpToDate>());
+    expect(after.units['Farm_1']!.newest!.gen, startsWith('20261110T2200'));
+
+    final (odin, b) = await device('odin-02c4', 'AYN Odin 2 Mini', 30);
+    expect((await b.status(stardew)).units['Farm_1']!.plan, isA<PullPlan>());
+    expect(await b.pull(stardew), ['Farm_1: pulled']);
+    expect((await b.status(stardew, hubFromMemory: true)).units['Farm_1']!.plan, isA<UpToDate>());
+    expect(odin.farm('Farm_1'), contains('day 1'));
   });
 
   test('both edit offline: divergence, nothing overwritten', () async {

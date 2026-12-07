@@ -20,13 +20,16 @@ import 'package:retro_toolbox/services/save_sync/sync_state.dart';
 import 'package:retro_toolbox/services/save_sync/units.dart';
 
 class UnitStatus {
-  const UnitStatus(this.plan, {this.local, this.newest});
+  const UnitStatus(this.plan, {this.local, this.newest, this.gens = const []});
 
   final UnitPlan plan;
   final LocalUnit? local;
 
   /// The newest head in the hub, for display.
   final GenMeta? newest;
+
+  /// Every gen the hub listed for this unit when the status was taken.
+  final List<GenMeta> gens;
 }
 
 class GameStatus {
@@ -107,15 +110,26 @@ class SaveSyncEngine {
     return run;
   }
 
-  GameFs fsFor(Recipe r) => ShellGameFs(shell, PathGuard([for (final pkg in r.packages) for (final a in Area.values) paths.area(a, pkg), paths.saveSync]));
+  final _fs = <String, GameFs>{};
+
+  /// One per recipe, so what it remembers (the package version) serves the status and the action alike.
+  GameFs fsFor(Recipe r) => _fs[r.id] ??= ShellGameFs(shell, PathGuard([for (final pkg in r.packages) for (final a in Area.values) paths.area(a, pkg), paths.saveSync]));
 
   String get _staging => p.join(paths.saveSync, '.staging');
 
   Puller _puller(GameFs fs) => Puller(fs: fs, hub: hub, history: LocalHistory(p.join(paths.saveSync, 'history'), fs), stagingRoot: _staging);
 
-  Future<GameStatus> status(Recipe r, {String source = 'bundled'}) => _serial(() => _status(r, source));
+  /// What the hub listed for each unit of each recipe the last time it was asked,
+  /// kept current with this engine's own writes.
+  final _hubView = <String, Map<String, List<GenMeta>>>{};
 
-  Future<GameStatus> _status(Recipe r, String source) async {
+  /// With [hubFromMemory], the hub is not listed again: the gens are the ones the
+  /// last status saw plus what this engine wrote since. For the row right after an
+  /// action, where the save folder is what changed.
+  Future<GameStatus> status(Recipe r, {String source = 'bundled', bool hubFromMemory = false}) =>
+      _serial(() => _status(r, source, hubFromMemory: hubFromMemory));
+
+  Future<GameStatus> _status(Recipe r, String source, {bool hubFromMemory = false}) async {
     final fs = fsFor(r);
     final stored = state.binding(r.id);
     BindResult? bind;
@@ -147,10 +161,15 @@ class SaveSyncEngine {
       }
       final installed = await fs.versionName(binding.package);
       final local = await UnitScanner(fs).scan(r, binding.dir(paths));
-      final keys = {...local.keys, ...await hub.units(r.id), ...stuck}.toList()..sort();
+      final view = hubFromMemory ? _hubView[r.id] : null;
+      final keys = {...local.keys, ...view?.keys ?? await hub.units(r.id), ...stuck}.toList()..sort();
+      final gensByKey = view != null
+          ? {for (final k in keys) k: view[k] ?? const <GenMeta>[]}
+          : Map.fromIterables(keys, await Future.wait(keys.map((k) => hub.gens(r.id, k))));
+      _hubView[r.id] = gensByKey;
       final units = <String, UnitStatus>{};
       for (final key in keys) {
-        final gens = await hub.gens(r.id, key);
+        final gens = gensByKey[key]!;
         final l = local[key];
         var base = state.base(hub.key, r.id, key);
         if (base == null) {
@@ -172,7 +191,7 @@ class SaveSyncEngine {
           if (refused != null) plan = Blocked(key, refused);
         }
         final heads = headsOf(gens);
-        units[key] = UnitStatus(plan, local: l, newest: heads.isEmpty ? null : heads.first);
+        units[key] = UnitStatus(plan, local: l, newest: heads.isEmpty ? null : heads.first, gens: gens);
       }
       return GameStatus(r, source, bind, units: units, installedVersion: installed, running: running, notes: notes);
     } catch (e) {
@@ -196,9 +215,10 @@ class SaveSyncEngine {
           if (plan is! PushPlan) continue;
           if (only != null && plan.unit != only) continue;
           try {
-            final known = {for (final g in await hub.gens(r.id, plan.unit)) g.gen: g};
+            final known = {for (final g in u.gens) g.gen: g};
             final parents = [for (final id in plan.parents) known[id] ?? (throw SyncBlocked('$id is no longer in the hub; refresh and try again'))];
             final gen = await pusher.push(recipe: r, binding: binding, locationDir: binding.dir(paths), unit: u.local!, parents: parents);
+            _hubView[r.id]?[plan.unit] = [...u.gens, gen];
             await state.setBase(hub.key, r.id, plan.unit, Base(gen.gen, gen.hashes));
             await hub.prune(r.id, plan.unit, deviceId: deviceId, now: _clock());
             pushed = true;
@@ -301,6 +321,7 @@ class SaveSyncEngine {
           if (local == null) return ['$unitKey: nothing to push'];
           final gen = await Pusher(fs: fsFor(r), hub: hub, stagingRoot: _staging, deviceId: deviceId, deviceName: deviceName, clock: _clock)
               .push(recipe: r, binding: binding, locationDir: binding.dir(paths), unit: local, parents: heads, kind: 'merge');
+          _hubView[r.id]?[unitKey] = [...?after.units[unitKey]?.gens, gen];
           await state.setBase(hub.key, r.id, unitKey, Base(gen.gen, gen.hashes));
           await hub.prune(r.id, unitKey, deviceId: deviceId, now: _clock());
           await state.setLast(r.id, 'push', _clock());
@@ -363,7 +384,8 @@ class SaveSyncEngine {
       ).check(r, source: source, binding: state.binding(r.id)));
 
   /// Rewrites this device's file in the hub, then README.txt from every device file.
-  Future<void> report(List<GameStatus> games, {required String access}) => _serial(() async {
+  /// Touches no save folder, so it runs beside the queue: an action never waits for it.
+  Future<void> report(List<GameStatus> games, {required String access}) async {
         final now = _clock().toUtc();
         final me = DeviceReport(
           id: deviceId,
@@ -403,7 +425,7 @@ class SaveSyncEngine {
           writtenBy: deviceName,
           now: now,
         ));
-      });
+  }
 
   Future<void> _log(String recipe, String unit, String action, String gen, String result) async {
     final f = File(p.join(paths.saveSync, 'log.txt'));

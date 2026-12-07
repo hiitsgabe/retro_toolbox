@@ -62,7 +62,15 @@ class Hub {
   static final _recipeId = RegExp(r'^[a-z0-9][a-z0-9-]{1,63}$');
   static final _deviceFile = RegExp(r'^([a-z0-9-]{1,24})\.json$');
 
-  final _metaCache = <String, GenMeta>{};
+  /// Gen files are written once and never change, so their metadata is kept
+  /// for the process, per place: the next refresh lists the folders again but
+  /// downloads only gens it has not seen.
+  static final _metaCaches = <String, Map<String, GenMeta>>{};
+
+  Map<String, GenMeta> get _metaCache => _metaCaches[backend.id] ??= {};
+
+  /// `<hub key>/<recipe id>/<sha>` of every recipe body this process has seen in a hub.
+  static final _published = <String>{};
 
   String _instanceId = '';
 
@@ -108,10 +116,12 @@ class Hub {
           if (e.isDir && isUnitKey(e.name)) e.name,
       ];
 
-  Future<List<GenMeta>> gens(String recipe, String unit) async {
+  Future<List<GenMeta>> gens(String recipe, String unit) async => _gensIn(recipe, unit, await backend.list('units/$recipe/$unit'));
+
+  Future<List<GenMeta>> _gensIn(String recipe, String unit, List<HubEntry> entries) async {
     final dir = 'units/$recipe/$unit';
     final out = <GenMeta>[];
-    for (final e in await backend.list(dir)) {
+    for (final e in entries) {
       final m = _genFile.firstMatch(e.name);
       if (e.isDir || m == null || m[2] != 'json') continue;
       final path = '$dir/${e.name}';
@@ -190,21 +200,23 @@ class Hub {
   Future<int> prune(String recipe, String unit, {required String deviceId, int keep = pruneKeep, DateTime? now}) async {
     final dir = 'units/$recipe/$unit';
     var removed = 0;
-    for (final g in pruneCandidates(await gens(recipe, unit), keep: keep)) {
+    final entries = await backend.list(dir);
+    final pruned = <String>{};
+    for (final g in pruneCandidates(await _gensIn(recipe, unit, entries), keep: keep)) {
       await backend.delete('$dir/${g.gen}.json');
       _metaCache.remove('$dir/${g.gen}.json');
       await backend.delete('$dir/${g.gen}.zip');
+      pruned.add(g.gen);
       removed++;
     }
-    final entries = await backend.list(dir);
     final committed = {
       for (final e in entries)
-        if (_genFile.firstMatch(e.name) case final m? when m[2] == 'json') m[1],
+        if (_genFile.firstMatch(e.name) case final m? when m[2] == 'json' && !pruned.contains(m[1])) m[1],
     };
     final cutoff = (now ?? DateTime.now()).toUtc().subtract(const Duration(hours: 24));
     for (final e in entries) {
       final m = _genFile.firstMatch(e.name);
-      if (m == null || m[2] != 'zip' || committed.contains(m[1])) continue;
+      if (m == null || m[2] != 'zip' || committed.contains(m[1]) || pruned.contains(m[1])) continue;
       if (m[1]!.substring(17, m[1]!.length - 9) != deviceId) continue; // <stamp>-<device>-<sha8>
       final t = genTime(m[1]!);
       if (t != null && t.isBefore(cutoff)) {
@@ -221,12 +233,18 @@ class Hub {
     if (id is! String || !_recipeId.hasMatch(id)) throw ArgumentError.value(id, 'recipe id');
     final sha = sha256.convert(utf8.encode(jsonEncode(recipe))).toString();
     final dir = 'recipes/$id';
-    if ((await backend.list(dir)).any((e) => e.name.endsWith('-${sha.substring(0, 8)}.json'))) return false;
+    final seen = '$key/$id/$sha';
+    if (_published.contains(seen)) return false;
+    if ((await backend.list(dir)).any((e) => e.name.endsWith('-${sha.substring(0, 8)}.json'))) {
+      _published.add(seen);
+      return false;
+    }
     final t = (now ?? DateTime.now()).toUtc();
     await backend.write(
       '$dir/${makeGenId(t, deviceId, sha)}.json',
       utf8.encode(jsonEncode({'source': source, 'device': deviceId, 'publishedAt': t.toIso8601String(), 'recipe': recipe})),
     );
+    _published.add(seen);
     return true;
   }
 

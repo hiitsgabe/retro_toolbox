@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -558,8 +559,7 @@ class SaveSyncNotifier extends StateNotifier<SaveSyncState> {
       // icon that lands, and a sort that runs there would reorder rows under
       // the owner's thumb.
       games.sort((a, b) {
-        final byRank = rowRank(rowStateFor(a, hasAccess: access != SyncAccess.none))
-            .compareTo(rowRank(rowStateFor(b, hasAccess: access != SyncAccess.none)));
+        final byRank = _rank(a, access).compareTo(_rank(b, access));
         return byRank != 0 ? byRank : a.recipe.name.toLowerCase().compareTo(b.recipe.name.toLowerCase());
       });
       // The rows go up first; the icons land on the frame after. A list that
@@ -573,13 +573,25 @@ class SaveSyncNotifier extends StateNotifier<SaveSyncState> {
         final titles = await TitleCatalog.load();
         if (titles.isNotEmpty && mounted) state = state.copyWith(titles: titles);
       }
-      await engine.report(games, access: access.name);
+      _report(engine, games, access);
     } on DriveSignInNeeded catch (e) {
       state = state.copyWith(loading: false, error: '$e', signInAgain: true, games: _engine == null ? const [] : null);
     } catch (e) {
       state = state.copyWith(loading: false, error: '$e', games: _engine == null ? const [] : null);
     }
   }
+
+  /// The device file and README are bookkeeping for people: they go up after the
+  /// screen is live and never hold an action. A hub that will not take them still
+  /// carries the saves.
+  void _report(SaveSyncEngine engine, List<GameStatus> games, SyncAccess access) =>
+      reporting = engine.report(games, access: access.name).catchError((Object _) {});
+
+  /// The last report upload, for tests that look at what it wrote.
+  @visibleForTesting
+  Future<void>? reporting;
+
+  int _rank(GameStatus g, SyncAccess access) => rowRank(rowStateFor(g, hasAccess: access != SyncAccess.none));
 
   /// A new backend each refresh, so Drive listings are never older than the refresh.
   HubBackend _backend(HubChoice choice) => switch (choice) {
@@ -620,14 +632,31 @@ class SaveSyncNotifier extends StateNotifier<SaveSyncState> {
       state = state.copyWith(clearBusy: true);
       return;
     }
+    final took = Stopwatch()..start();
     List<String> messages;
     try {
       messages = await action(engine, entry.$1, entry.$2);
     } catch (e) {
       messages = ['$e'];
     }
-    state = state.copyWith(clearBusy: true, messages: messages);
-    await refresh();
+    // Only this game changed, and only on this device: its row is re-read from the
+    // save folder with the hub as the action left it. A full refresh would scan
+    // every game and list every unit folder again.
+    GameStatus? after;
+    try {
+      after = await engine.status(entry.$1, source: entry.$2, hubFromMemory: true);
+    } catch (_) {}
+    messages = [...messages, 'Took ${(took.elapsedMilliseconds / 1000).toStringAsFixed(1)} s'];
+    var games = state.games;
+    if (after != null) {
+      games = [for (final g in games) g.recipe.id == recipeId ? after : g]
+        ..sort((a, b) {
+          final byRank = _rank(a, state.access).compareTo(_rank(b, state.access));
+          return byRank != 0 ? byRank : a.recipe.name.toLowerCase().compareTo(b.recipe.name.toLowerCase());
+        });
+    }
+    state = state.copyWith(clearBusy: true, messages: messages, games: games);
+    _report(engine, games, state.access);
   }
 
   Future<void> push(String recipeId, {String? unit}) => _act(recipeId, (e, r, s) => e.push(r, source: s, only: unit));

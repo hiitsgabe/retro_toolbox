@@ -44,13 +44,13 @@ class DriveBackend implements HubBackend {
     return seen ?? (_seen[folder] = await api.children(folder));
   }
 
-  /// Items named [name] in [folders], oldest first. When the remembered listings have none, the
-  /// folders listed from memory are listed again before the answer is "none".
-  Future<List<DriveFile>> _find(List<String> folders, String name, {required bool folder}) async {
+  /// Items named [name] in [folders], oldest first. When the remembered listings have none and
+  /// [relist], the folders listed from memory are listed again before the answer is "none".
+  Future<List<DriveFile>> _find(List<String> folders, String name, {required bool folder, bool relist = true}) async {
     bool match(DriveFile f) => f.isFolder == folder && f.name == name;
     final remembered = folders.where(_seen.containsKey).toList();
     var hits = [for (final f in folders) ...(await _listing(f)).where(match)];
-    if (hits.isEmpty) hits = [for (final f in remembered) ...(await _listing(f, fresh: true)).where(match)];
+    if (hits.isEmpty && relist) hits = [for (final f in remembered) ...(await _listing(f, fresh: true)).where(match)];
     return hits..sort(oldestFirst);
   }
 
@@ -62,7 +62,10 @@ class DriveBackend implements HubBackend {
     final (parent, name) = dir.isEmpty ? ('', folderName) : _split(dir);
     final parents = dir.isEmpty ? const ['root'] : await _folders(parent, create: create);
     if (parents.isEmpty) return const [];
-    final found = await _find(parents, name, folder: true);
+    // My Drive's root holds whatever else the owner keeps there: ask for the one name.
+    final found = dir.isEmpty
+        ? ((await api.children('root', name: name)).where((f) => f.isFolder).toList()..sort(oldestFirst))
+        : await _find(parents, name, folder: true);
     if (found.isNotEmpty) return _dirs[dir] = [for (final f in found) f.id];
     if (!create) return const [];
     final made = await api.createFolder(name, parents.first);
@@ -108,7 +111,8 @@ class DriveBackend implements HubBackend {
     _check(path);
     final (dir, name) = _split(path);
     final folders = await _folders(dir, create: true);
-    final existing = await _find(folders, name, folder: false);
+    // A file this device wrote is in the remembered listing; every other name here is new by construction.
+    final existing = await _find(folders, name, folder: false, relist: false);
     if (existing.isNotEmpty) {
       await api.updateFile(existing.first.id, name, bytes);
       return;

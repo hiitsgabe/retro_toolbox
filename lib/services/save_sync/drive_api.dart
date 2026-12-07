@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -194,15 +195,16 @@ class DriveApi {
 
   static String _quote(String s) => s.replaceAll(r'\', r'\\').replaceAll("'", r"\'");
 
-  /// Everything directly in folder [folderId] that is not in the trash, across every page.
-  Future<List<DriveFile>> children(String folderId) async {
+  /// Everything directly in folder [folderId] that is not in the trash, across every page; with
+  /// [name], only the items called that.
+  Future<List<DriveFile>> children(String folderId, {String? name}) async {
     final out = <DriveFile>[];
     String? page;
     do {
       final r = await _send((t) => DriveRequest(
             'GET',
             Uri.parse(_api).replace(queryParameters: {
-              'q': "'${_quote(folderId)}' in parents and trashed = false",
+              'q': "'${_quote(folderId)}' in parents and trashed = false${name == null ? '' : " and name = '${_quote(name)}'"}",
               'fields': 'nextPageToken,files($_fields)',
               'pageSize': '1000',
               'spaces': 'drive',
@@ -323,8 +325,8 @@ class DriveApi {
   Future<void> _verify(DriveFile f, List<int> bytes, {required bool discard}) async {
     final got = f.sha256 != null ? f : await get(f.id);
     final ok = got.sha256 != null
-        ? got.sha256!.toLowerCase() == sha256.convert(bytes).toString()
-        : got.md5 == null || got.md5!.toLowerCase() == md5.convert(bytes).toString();
+        ? got.sha256!.toLowerCase() == await Isolate.run(() => sha256.convert(bytes).toString())
+        : got.md5 == null || got.md5!.toLowerCase() == await Isolate.run(() => md5.convert(bytes).toString());
     if (ok) return;
     if (discard) await trash(f.id);
     throw DriveChecksumMismatch(f.name);

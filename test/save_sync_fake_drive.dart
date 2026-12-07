@@ -153,10 +153,10 @@ class FakeDrive implements DriveTransport {
   }
 
   DriveResponse _list(Map<String, String> q) {
-    final m = RegExp(r"^'([^']+)' in parents and trashed = false$").firstMatch(q['q'] ?? '');
+    final m = RegExp(r"^'([^']+)' in parents and trashed = false(?: and name = '([^']+)')?$").firstMatch(q['q'] ?? '');
     if (m == null) return _error(400, 'invalid', 'Invalid Value');
     if (!(q['fields'] ?? '').startsWith('nextPageToken,files(')) return _error(400, 'invalidParameter', 'Invalid field selection');
-    final all = files.values.where((f) => f.parent == m[1] && !_gone(f)).toList().reversed.toList();
+    final all = files.values.where((f) => f.parent == m[1] && !_gone(f) && (m[2] == null || f.name == m[2])).toList().reversed.toList();
     final start = int.parse(q['pageToken'] ?? '0');
     final page = all.skip(start).take(min(pageSize, int.parse(q['pageSize'] ?? '100'))).toList();
     final next = start + page.length;

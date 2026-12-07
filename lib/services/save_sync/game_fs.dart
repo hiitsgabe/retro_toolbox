@@ -65,6 +65,9 @@ class ShellGameFs implements GameFs {
   final PathGuard guard;
   final Random _random;
 
+  /// `dumpsys package` takes a second; the version cannot change while the game is closed.
+  final _versions = <String, Future<String?>>{};
+
   static final _packageRe = RegExp(r'^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$');
 
   Future<ShellResult> _must(List<String> argv) async {
@@ -201,7 +204,9 @@ class ShellGameFs implements GameFs {
   Future<bool> running(String package) => _probe(['pidof', _pkg(package)]);
 
   @override
-  Future<String?> versionName(String package) async {
+  Future<String?> versionName(String package) => _versions[package] ??= _versionName(package);
+
+  Future<String?> _versionName(String package) async {
     final r = await shell.run(['dumpsys', 'package', _pkg(package)]);
     if (!r.ok) return null;
     final v = RegExp(r'^\s*versionName=(.+)$', multiLine: true).firstMatch(r.out)?.group(1)?.trim();

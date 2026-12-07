@@ -32,15 +32,23 @@ class RecordingBackend implements HubBackend {
 
   final HubBackend inner;
   final log = <String>[];
+  final lists = <String>[];
+  final reads = <String>[];
 
   @override
   String get id => inner.id;
 
   @override
-  Future<List<HubEntry>> list(String dir) => inner.list(dir);
+  Future<List<HubEntry>> list(String dir) {
+    lists.add(dir);
+    return inner.list(dir);
+  }
 
   @override
-  Future<List<int>> read(String path) => inner.read(path);
+  Future<List<int>> read(String path) {
+    reads.add(path);
+    return inner.read(path);
+  }
 
   @override
   Future<void> write(String path, List<int> bytes) {
@@ -113,6 +121,36 @@ void main() {
     final gens = await Hub(backend).gens('stardew-valley', 'Farm_1');
     expect(gens.single.gen, m.gen);
     expect(await hub.payload(gens.single), zip);
+  });
+
+  test('gen metadata read by one Hub is not downloaded again by the next Hub on the same backend', () async {
+    final m = meta('Farm_1', DateTime.utc(2026, 11, 10, 22), [1]);
+    // Written by another device: this process has never seen the metadata.
+    await backend.write('units/stardew-valley/Farm_1/${m.gen}.zip', [1]);
+    await backend.write('units/stardew-valley/Farm_1/${m.gen}.json', utf8.encode(jsonEncode(m.toJson())));
+    final first = RecordingBackend(backend);
+    expect((await Hub(first).gens('stardew-valley', 'Farm_1')).single.gen, m.gen);
+    expect(first.reads, hasLength(1));
+    final second = RecordingBackend(backend);
+    expect((await Hub(second).gens('stardew-valley', 'Farm_1')).single.gen, m.gen);
+    expect(second.reads, isEmpty, reason: 'a gen file never changes once written');
+    expect(second.lists, ['units/stardew-valley/Farm_1'], reason: 'the listing still decides which gens exist');
+  });
+
+  test('a gen another device removed is gone from gens even when its metadata was cached', () async {
+    final m = meta('Farm_1', DateTime.utc(2026, 11, 10, 22), [1]);
+    await hub.put(m, [1]);
+    await Hub(backend).gens('stardew-valley', 'Farm_1');
+    await backend.delete('units/stardew-valley/Farm_1/${m.gen}.json');
+    expect(await Hub(backend).gens('stardew-valley', 'Farm_1'), isEmpty);
+  });
+
+  test('prune lists the unit folder once', () async {
+    final m = meta('Farm_1', DateTime.utc(2026, 11, 10, 22), [1]);
+    await hub.put(m, [1]);
+    final rec = RecordingBackend(backend);
+    await Hub(rec).prune('stardew-valley', 'Farm_1', deviceId: 'thor-7f3a', now: DateTime.utc(2026, 11, 11));
+    expect(rec.lists, ['units/stardew-valley/Farm_1']);
   });
 
   test('payload with a wrong hash is PayloadCorrupt', () async {

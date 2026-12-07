@@ -213,6 +213,7 @@ void main() {
     test('Sign in with Google stores the account, and the refresh writes the hub into that Drive', () async {
       final c = container({});
       await c.read(saveSyncProvider.notifier).signInWithGoogle();
+      await c.read(saveSyncProvider.notifier).reporting;
       final s = c.read(saveSyncProvider);
       expect(s.hubKind, HubKind.drive);
       expect(s.googleEmail, 'player@gmail.com');

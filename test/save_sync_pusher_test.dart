@@ -6,13 +6,32 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:retro_toolbox/services/save_sync/binding.dart';
 import 'package:retro_toolbox/services/save_sync/errors.dart';
+import 'package:retro_toolbox/services/save_sync/game_fs.dart';
+import 'package:retro_toolbox/services/save_sync/path_guard.dart';
 import 'package:retro_toolbox/services/save_sync/hub.dart';
 import 'package:retro_toolbox/services/save_sync/hub_backend.dart';
+import 'package:retro_toolbox/services/save_sync/privileged_shell.dart';
 import 'package:retro_toolbox/services/save_sync/pusher.dart';
 import 'package:retro_toolbox/services/save_sync/recipe.dart';
 import 'package:retro_toolbox/services/save_sync/units.dart';
 
 import 'save_sync_support.dart';
+
+class CountingShell implements PrivilegedShell {
+  CountingShell(this.inner);
+
+  final PrivilegedShell inner;
+  final commands = <String>[];
+
+  @override
+  Privilege get privilege => inner.privilege;
+
+  @override
+  Future<ShellResult> run(List<String> argv) {
+    commands.add(argv.first);
+    return inner.run(argv);
+  }
+}
 
 void main() {
   late Directory tmp;
@@ -53,6 +72,18 @@ void main() {
     expect(utf8.decode(zip.findFile('Farm_1/Farm_1')!.content), contains('day 1'));
     expect((await hub.gens('stardew-valley', 'Farm_1')).single.gen, gen.gen);
     expect(Directory(p.join(thor.paths.saveSync, '.staging')).listSync(), isEmpty);
+  });
+
+  test('one pusher reads the package version once, however many units it packs', () async {
+    thor.writeFarm('Farm_1', 'a');
+    thor.writeFarm('Farm_2', 'b');
+    final shell = CountingShell(thor.shell);
+    final fs = ShellGameFs(shell, PathGuard([thor.paths.area(Area.androidData, stardewPkg), thor.paths.saveSync]));
+    final pu = Pusher(fs: fs, hub: hub, stagingRoot: p.join(thor.paths.saveSync, '.staging'), deviceId: 'thor-7f3a', deviceName: 'AYN Thor');
+    await pu.push(recipe: stardew, binding: binding, locationDir: thor.saves, unit: await scan('Farm_1'), parents: const []);
+    await pu.push(recipe: stardew, binding: binding, locationDir: thor.saves, unit: await scan('Farm_2'), parents: const []);
+    expect(shell.commands.where((c) => c == 'dumpsys'), hasLength(1));
+    expect(shell.commands.where((c) => c == 'pidof'), hasLength(2), reason: 'the game may start between units');
   });
 
   test('refuses while the game runs, while busy, and when a check fails', () async {

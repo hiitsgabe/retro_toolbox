@@ -165,12 +165,20 @@ void main() {
     await expectLater(down.isDir('/x/a'), throwsA(isA<GameFsError>()));
   });
 
+  test('versionName asks dumpsys once per instance: it is slow and the version cannot change while the game is closed', () async {
+    final shell = FakeShell((argv) => const ShellResult(0, '    versionName=1.6.15.2\n', ''));
+    final fs = ShellGameFs(shell, PathGuard(const []));
+    expect(await fs.versionName('com.a.b'), '1.6.15.2');
+    expect(await fs.versionName('com.a.b'), '1.6.15.2');
+    expect(shell.calls, hasLength(1));
+  });
+
   test('versionName takes the whole line, and "null" is no version', () async {
     var reply = '    versionName=1.0.3 (release)\n    splits=[base]\n';
-    final f = ShellGameFs(FakeShell((argv) => ShellResult(0, reply, '')), PathGuard(['/x']));
-    expect(await f.versionName('com.example.game'), '1.0.3 (release)');
+    final shell = FakeShell((argv) => ShellResult(0, reply, ''));
+    expect(await ShellGameFs(shell, PathGuard(['/x'])).versionName('com.example.game'), '1.0.3 (release)');
     reply = '    versionName=null\n';
-    expect(await f.versionName('com.example.game'), isNull);
+    expect(await ShellGameFs(shell, PathGuard(['/x'])).versionName('com.example.game'), isNull);
   });
 
   test('listFiles: a missing folder is empty, one the shell cannot reach is an error', () async {

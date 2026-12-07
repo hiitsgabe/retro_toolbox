@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 
 import 'package:archive/archive.dart';
@@ -96,8 +97,10 @@ class Pusher {
         staged[rel] = bytes;
         archive.addFile(ArchiveFile.bytes(rel, bytes));
       }
-      final zip = ZipEncoder().encodeBytes(archive);
-      final payloadSha = sha256.convert(zip).toString();
+      final (zip, payloadSha) = await Isolate.run(() {
+        final zip = ZipEncoder().encodeBytes(archive);
+        return (zip, sha256.convert(zip).toString());
+      });
       final packageVersion = await fs.versionName(binding.package);
       final gameVersion = gameVersionOf(recipe, unit.key, staged);
       final v = recipe.version;
