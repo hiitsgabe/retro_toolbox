@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -362,6 +363,41 @@ void main() {
       await t.tap(find.text('Remove boot9.bin'));
       await t.pumpAndSettle();
       expect(c.read(settingsProvider).boot9Path, isNull);
+    });
+
+    testWidgets('a pick that takes a while still stores the file after the sheet has closed', (t) async {
+      final tmp = Directory.systemTemp.createTempSync('rt_keys');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final src = File(p.join(tmp.path, 'picked', 'prod.keys'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('keys');
+      final picked = Completer<String?>();
+      debugPickKeyFile = (_, __) => picked.future;
+      debugKeysParent = () async => Directory(p.join(tmp.path, 'app'));
+      addTearDown(() {
+        debugPickKeyFile = null;
+        debugKeysParent = null;
+      });
+      saved({});
+      final c = await pump(t, consoles: const {}, section: SettingsSection.keys);
+      await t.tap(find.text('Switch keys'));
+      await t.pumpAndSettle();
+      await t.runAsync(() async {
+        await t.tap(find.text('Choose file'));
+        // The sheet is gone and disposed long before the system picker answers.
+        await t.pumpAndSettle();
+        expect(find.text('Choose file'), findsNothing);
+        picked.complete(src.path);
+        // The copy is real file IO; each pump lets the next step of it run.
+        for (var i = 0; i < 10; i++) {
+          await t.pump();
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+      });
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(c.read(settingsProvider).nszKeysPath, p.join(tmp.path, 'app', 'keys', 'prod.keys'));
     });
 
     testWidgets('narrow: the summaries say which keys are set and how many accounts are signed in', (t) async {

@@ -8,13 +8,16 @@ import 'package:retro_toolbox/widgets/settings/settings_icons.dart';
 import 'package:retro_toolbox/widgets/settings/settings_sheet.dart';
 
 /// The sheet a key row opens: Choose file (another one when set), Remove.
+///
+/// The picker is answered long after the sheet has closed, so the store goes
+/// through the row's [ref], not the sheet's: a disposed Consumer's ref throws.
 Future<void> showKeyFileSheet(BuildContext context, WidgetRef ref, KeyFile key) {
   return showSettingsSheet<void>(
     context,
     title: key.title,
     subtitle: key.subtitle,
-    builder: (sheet) => Consumer(builder: (sheet, ref, _) {
-      final path = key.pathIn(ref.watch(settingsProvider));
+    builder: (sheet) => Consumer(builder: (sheet, sheetRef, _) {
+      final path = key.pathIn(sheetRef.watch(settingsProvider));
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, spacing: 6, children: [
         SheetOption(
           icon: SettingsIcons.upload,
