@@ -142,7 +142,7 @@ def stagePython = tasks.register("stagePython", Exec) {
     def flutterSdk = localProperties.getProperty("flutter.sdk")
     workingDir = rootProject.projectDir.parentFile
     commandLine("$flutterSdk/bin/dart", "run", "serious_python:main", "package", "python_app/", "-p", "Android",
-        "-r", "zstandard", "-r", "pycryptodome", "-r", "retro-roster-patcher[images]>=0.8.0")
+        "-r", "zstandard", "-r", "pycryptodome", "-r", "retro-roster-patcher[images]>=0.9.17")
 }
 
 rootProject.subprojects { sub ->

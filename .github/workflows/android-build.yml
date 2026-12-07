@@ -59,7 +59,7 @@ jobs:
       # serious_python_android refuses to configure without the staged
       # site-packages, so the debug build needs the bundle too.
       - name: Package Python app for Android
-        run: dart run serious_python:main package python_app/ -p Android -r zstandard -r pycryptodome -r "retro-roster-patcher[images]>=0.9.11"
+        run: dart run serious_python:main package python_app/ -p Android -r zstandard -r pycryptodome -r "retro-roster-patcher[images]>=0.9.17"
 
       # The catalog is a secret download in release.yml; the debug build ships
       # the empty, tracked assets/catalog/ instead. "direct" because the app
