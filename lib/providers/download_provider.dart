@@ -585,9 +585,12 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
         debugPrint('Resolved buzzheavier direct URL for $taskId: $url');
       } catch (e) {
         debugPrint('Buzzheavier resolution failed for $taskId: $e');
+        final detail = e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
         return _handleStatusUpdate(
           TaskStatusUpdate(DownloadTask(taskId: taskId, url: game.url), TaskStatus.failed),
-          'Buzzheavier resolution failed: $e',
+          detail.contains('Cloudflare challenge')
+              ? 'Verificação do Buzzheavier pendente (abra o download de novo e confirme na tela que abre) — ou espaço insuficiente. Detalhe: $detail'
+              : 'Falha ao resolver o link: $detail',
         );
       }
     } else if (shortlink != null) {
@@ -623,6 +626,11 @@ class DownloadNotifier extends StateNotifier<DownloadState> {
       // The resolved host serves plain clients; headers (a cookie bound to the
       // landing host) would only leak onto it.
       headers.clear();
+      // Except the Cloudflare clearance earned in the verification WebView: the
+      // tokened ts. host sits behind the same zone, and the download task plus
+      // its ranged probes replay the cookies to keep that trust alive.
+      final jar = BuzzheavierCookies.jar;
+      if (jar?.isNotEmpty ?? false) headers['Cookie'] = jar!;
     }
 
     // Catalogs whose links may be landing pages instead of files (resolve_in_browser).

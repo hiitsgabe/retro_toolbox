@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:retro_toolbox/models/console_model.dart';
 import 'package:retro_toolbox/models/settings_model.dart';
+import 'package:retro_toolbox/widgets/download/buzzheavier_verify_screen.dart' show BuzzheavierCookies;
 
 /// Follows redirects manually, re-sending [headers] on every hop, and returns
 /// the final URL. HTTP clients strip Authorization/Cookie on cross-host
@@ -150,7 +151,12 @@ Future<String> resolveBuzzheavierDirectUrl(
         'hx-request': 'true',
         'hx-current-url': page,
         'Referer': page,
-        if (cookieHeader != null && cookieHeader.isNotEmpty) 'Cookie': cookieHeader,
+        // Clearance cookies earned in the verification WebView ride along; a
+        // verified session keeps answering without the challenge.
+        if (cookieHeader != null && cookieHeader.isNotEmpty)
+          'Cookie': cookieHeader
+        else if (BuzzheavierCookies.jar?.isNotEmpty ?? false)
+          'Cookie': BuzzheavierCookies.jar!,
       });
   try {
     // 1. File page: grab the tokened hx-get download endpoint out of the HTML.

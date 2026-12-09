@@ -3,6 +3,19 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
+/// Session-scoped store of the Cloudflare clearance cookies collected in the
+/// verification WebView. [Network.resolveBuzzheavierDirectUrl] and the ranged
+/// probes replay them, so a verified device keeps passing without the
+/// challenge coming back on every download.
+class BuzzheavierCookies {
+  BuzzheavierCookies._();
+
+  static String? _jar;
+
+  static void save(String jar) => _jar = jar;
+  static String? get jar => _jar;
+}
+
 /// Full-screen in-app browser for Cloudflare-verified buzzheavier downloads.
 ///
 /// The site's resolution endpoints sit behind a challenge that plain HTTP
@@ -91,6 +104,16 @@ class _BuzzheavierVerifyScreenState extends State<BuzzheavierVerifyScreen> {
                 setState(() => _status = 'Página carregada — aguardando a verificação…');
               },
               onLoadStop: (controller, url) async {
+                // Persist the Cloudflare clearance cookies so later plain-HTTP
+                // calls (ranged probes, resume) reuse this trust.
+                try {
+                  final current = url ?? await controller.getUrl();
+                  if (current != null) {
+                    final cookies = await CookieManager.instance().getCookies(url: current);
+                    final jar = cookies.map((c) => '${c.name}=${c.value}').join('; ');
+                    if (jar.isNotEmpty) BuzzheavierCookies.save(jar);
+                  }
+                } catch (_) {}
                 await _tryResolve(controller);
                 _poll ??= Timer.periodic(const Duration(seconds: 1), (_) {
                   final c = _controller;
