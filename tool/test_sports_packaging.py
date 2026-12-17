@@ -191,6 +191,7 @@ def test_list_patchers_payload_reads_the_capabilities_with_defaults():
         max_leagues = 2
         writes_formation = True
         formations = ('4-4-2', '4-3-3')
+        league_providers = ('ahl', 'liiga')
 
         def kit_templates(self, rom_path):
             return ['t']
@@ -214,13 +215,14 @@ def test_list_patchers_payload_reads_the_capabilities_with_defaults():
         'supports_club_fill': True, 'supports_champions': True, 'supports_libertadores': True, 'national_slot_base': 1000,
         'team_slots': 36, 'slot_order': [3, 1, 2],
         'slot_groups': [{'name': 'english', 'first': 0, 'count': 20}, {'name': 'other', 'first': 98, 'count': 36}],
-        'max_leagues': 2, 'multi_league': True, 'writes_formation': True, 'formations': ['4-4-2', '4-3-3']}
+        'max_leagues': 2, 'multi_league': True, 'writes_formation': True, 'formations': ['4-4-2', '4-3-3'],
+        'league_providers': ['ahl', 'liiga']}
     assert main._capabilities(Old, Base) == {
         'languages': [], 'supports_logos': True, 'supports_blank_unused': False, 'supports_looks': False,
         'fixes': [], 'image_slots': [],
         'supports_kits': False, 'kit_templates': False, 'supports_nationals': False, 'supports_nation_fill': False,
         'supports_club_fill': False, 'supports_champions': False, 'supports_libertadores': False, 'national_slot_base': None, 'team_slots': None, 'slot_order': [], 'slot_groups': [], 'max_leagues': 1, 'multi_league': False,
-        'writes_formation': False, 'formations': []}
+        'writes_formation': False, 'formations': [], 'league_providers': []}
     slots_only = main._capabilities(SlotsOnly, Base)
     assert (slots_only['max_leagues'], slots_only['multi_league']) == (1, False)
 

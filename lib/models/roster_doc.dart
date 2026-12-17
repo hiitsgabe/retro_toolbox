@@ -111,6 +111,13 @@ class RosterTeam {
   /// The team's abbreviation ('NJ'), '' if unset.
   String get code => (teamRaw['code'] ?? '') as String;
 
+  /// The code of the game slot the team takes: another league's club takes
+  /// one of the game's own clubs' (`slot_code`), the rest their own [code].
+  String get slotCode {
+    final slot = teamRaw['slot_code'];
+    return slot is String && slot.isNotEmpty ? slot : code;
+  }
+
   /// Primary team color as a hex string (e.g. "C60000"), '' if unset.
   String get color => (teamRaw['color'] ?? '') as String;
   set color(String v) => teamRaw['color'] = v;
