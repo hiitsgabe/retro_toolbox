@@ -373,6 +373,9 @@ def _capabilities(cls, base):
         # can write (the editor's formation choices).
         'writes_formation': bool(getattr(cls, 'writes_formation', False)),
         'formations': list(getattr(cls, 'formations', None) or ()),
+        # Hockey and baseball: the other leagues whose clubs can take the
+        # game's slots, several at once (provider "ahl,liiga").
+        'league_providers': list(getattr(cls, 'league_providers', None) or ()),
     }
 
 

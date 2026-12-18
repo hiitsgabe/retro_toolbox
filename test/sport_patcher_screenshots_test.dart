@@ -60,14 +60,20 @@ void main() {
         ],
       );
 
-  /// The app's display font and the Material icons, which the test binding
-  /// otherwise replaces with the Ahem box font.
+  /// The app's fonts and the Material icons, which the test binding otherwise
+  /// replaces with the Ahem box font.
   Future<void> loadFonts() async {
-    final chakra = FontLoader('ChakraPetch');
-    for (final w in ['Regular', 'Medium', 'SemiBold', 'Bold']) {
-      chakra.addFont(File('assets/fonts/ChakraPetch-$w.ttf').readAsBytes().then((b) => b.buffer.asByteData()));
+    for (final (family, weights) in [
+      ('ChakraPetch', ['Regular', 'Medium', 'SemiBold', 'Bold']),
+      ('AtkinsonHyperlegible', ['Regular', 'Bold']),
+      ('SairaCondensed', ['SemiBold', 'Bold']),
+    ]) {
+      final loader = FontLoader(family);
+      for (final w in weights) {
+        loader.addFont(File('assets/fonts/$family-$w.ttf').readAsBytes().then((b) => b.buffer.asByteData()));
+      }
+      await loader.load();
     }
-    await chakra.load();
     final root = Platform.environment['FLUTTER_ROOT'] ?? '/opt/homebrew/share/flutter';
     final icons = File('$root/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf');
     if (icons.existsSync()) {
@@ -125,8 +131,9 @@ void main() {
         child: MaterialApp(
           navigatorKey: key,
           theme: appTheme(CardStyle.classic),
-          builder: (c, child) => DpadScope(navigatorKey: key, child: child!),
-          home: RepaintBoundary(key: boundaryKey, child: page(images)),
+          // Around the navigator, so a dialog the page opens is in the shot.
+          builder: (c, child) => RepaintBoundary(key: boundaryKey, child: DpadScope(navigatorKey: key, child: child!)),
+          home: page(images),
         ),
       ));
       await Future<void>.delayed(const Duration(milliseconds: 800));
@@ -208,6 +215,31 @@ void main() {
 
   // Steps: 0 ROM, 1 Rosters, 2 Teams, 3 Look, 4 Patch.
   testWidgets('teams step', (t) => shoot(t, 'wizard_teams', (i) => wizard(2, i)), skip: !enabled);
+
+  // Hockey's Rosters step: the NHL until Change ticks other leagues.
+  const nhl = PatcherInfo(
+    gameId: 'nhl94-genesis',
+    platform: 'genesis',
+    sport: 'hockey',
+    requiresSlotMapping: false,
+    providers: ['espn', 'nhl', 'ahl', 'ohl', 'whl', 'qmjhl', 'echl', 'liiga', 'shl'],
+    leagueProviders: ['ahl', 'ohl', 'whl', 'qmjhl', 'echl', 'liiga', 'shl'],
+  );
+  Future<void> tickLeagues(WidgetTester t, {bool done = false}) async {
+    await t.tap(find.text('Change'));
+    for (final l in ['AHL', 'Liiga']) {
+      await t.pump(const Duration(milliseconds: 300));
+      await t.tap(find.text(l));
+    }
+    await t.pump(const Duration(milliseconds: 300));
+    if (done) await t.tap(find.text('Done'));
+  }
+
+  testWidgets('rosters step, other leagues', (t) => shoot(t, 'wizard_rosters_leagues', (_) => const SportPatcherWizardScreen(info: nhl, initialStep: 1), act: tickLeagues),
+      skip: !enabled);
+  testWidgets('rosters step, other leagues picked',
+      (t) => shoot(t, 'wizard_rosters_picked', (_) => const SportPatcherWizardScreen(info: nhl, initialStep: 1), act: (t) => tickLeagues(t, done: true)),
+      skip: !enabled);
 
   // Every step of both soccer games, for a tour of the wizard.
   RosterDoc league(String name, List<String> clubs, int firstId) => RosterDoc(

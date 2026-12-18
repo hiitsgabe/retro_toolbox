@@ -70,6 +70,17 @@ class SportPatcherWizardScreen extends ConsumerStatefulWidget {
   @visibleForTesting
   final Future<RomInfo> Function({required String gameId, required String romPath, List<String> codes})? analyzeRom;
 
+  /// Replaces the worker's roster fetch. Tests only.
+  @visibleForTesting
+  final Future<(LeagueData, String)> Function({
+    required String gameId,
+    required String provider,
+    required int? season,
+    League? league,
+    void Function(double)? onProgress,
+    void Function(String)? onStatus,
+  })? fetchRosters;
+
   /// A ROM already chosen. Tests only.
   @visibleForTesting
   final String? initialRomPath;
@@ -93,6 +104,7 @@ class SportPatcherWizardScreen extends ConsumerStatefulWidget {
     this.initialLeagues,
     this.templatesZip,
     this.analyzeRom,
+    this.fetchRosters,
     this.initialRomPath,
     this.initialResult,
   });
@@ -127,6 +139,15 @@ class _WizardState extends ConsumerState<SportPatcherWizardScreen> {
 
   late String _provider = widget.info.defaultProvider;
   late int _season = defaultSeason(_provider);
+
+  /// Hockey and baseball: the other leagues whose clubs take the game's
+  /// slots, in tick order; empty for the game's own league alone.
+  List<String> _otherLeagues = [];
+
+  /// The fetch and patch jobs' provider: the leagues ticked, else the source
+  /// of the game's own.
+  String get _jobProvider => _otherLeagues.isEmpty ? _provider : _otherLeagues.join(',');
+
   // In-game language for games that ship translations; null when there's none.
   late String? _language = info.languages.isEmpty ? null : info.languages.first;
 
@@ -286,7 +307,7 @@ class _WizardState extends ConsumerState<SportPatcherWizardScreen> {
   Future<RomInfo?> _loadSlotInfo() {
     final rom = _romPath;
     if (rom == null || !gameStoresByPosition(info.gameId)) return Future.value(null);
-    final codes = ({for (final d in _docs) for (final t in d.teams) t.code}..remove('')).toList()..sort();
+    final codes = ({for (final d in _docs) for (final t in d.teams) t.slotCode}..remove('')).toList()..sort();
     final key = '$rom|${codes.join(',')}';
     if (_slotInfoFor != key) {
       _slotInfoFor = key;
@@ -308,7 +329,7 @@ class _WizardState extends ConsumerState<SportPatcherWizardScreen> {
   bool get _slotsPending => _slotInfoFor != null && _slotInfo == null;
 
   /// A team the patch leaves out: this ROM has no slot for its code.
-  bool _slotless(RosterTeam t) => _slotInfo != null && !_slotInfo!.teamSlots.containsKey(t.code);
+  bool _slotless(RosterTeam t) => _slotInfo != null && !_slotInfo!.teamSlots.containsKey(t.slotCode);
 
   PatcherInfo get info => widget.info;
   _Step get _step => _steps[_index];
@@ -520,9 +541,9 @@ class _WizardState extends ConsumerState<SportPatcherWizardScreen> {
           _progress = 0;
           _status = '${prefix}Contacting the provider…';
         });
-        final (_, file) = await SportsService.fetchRosters(
+        final (_, file) = await (widget.fetchRosters ?? SportsService.fetchRosters)(
           gameId: info.gameId,
-          provider: _provider,
+          provider: _jobProvider,
           // Soccer leagues keep their own calendars (August to May, or the
           // calendar year): the worker picks each league's current season.
           season: _isSoccer ? null : _season,
@@ -757,7 +778,7 @@ class _WizardState extends ConsumerState<SportPatcherWizardScreen> {
       }
       final result = await SportsService.patchRom(
         gameId: info.gameId,
-        provider: _provider,
+        provider: _jobProvider,
         romPath: romPath,
         // Output mirrors the input's packaging and is named
         // "<league> <season> - <game>..." by the Python side.
@@ -955,6 +976,7 @@ class _WizardState extends ConsumerState<SportPatcherWizardScreen> {
     return ListView(
       children: [
         _sectionTitle(theme, Icons.tune, 'Rosters', 'Pick your options, then Load rosters downloads the league data.'),
+        if (info.leagueProviders.isNotEmpty) _leagueRow(theme),
         _sourceAndSeason(theme),
         if (_isSoccer) info.multiLeague ? _leagueChecklist(theme) : _leaguePicker(theme),
         if (_isSoccer && info.supportsNationFill) _leftSlotsChoice(theme),
@@ -962,9 +984,55 @@ class _WizardState extends ConsumerState<SportPatcherWizardScreen> {
     );
   }
 
+  /// Hockey and baseball: the league whose clubs the patch writes, the
+  /// game's own until Change ticks others.
+  Widget _leagueRow(ThemeData theme) {
+    final home = info.homeLeague;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('League', style: theme.textTheme.labelLarge),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Flexible(
+                child: Text(_otherLeagues.isEmpty ? home : _otherLeagues.map(leagueName).join(' + '), style: theme.textTheme.titleMedium),
+              ),
+              const SizedBox(width: 12),
+              OutlinedButton(onPressed: _changeLeagues, child: const Text('Change')),
+            ],
+          ),
+          if (_otherLeagues.isNotEmpty)
+            Text(
+              '${seasonName(info.sport, _season)} season. $home clubs keep the slots left.',
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _changeLeagues() async {
+    final picked = await showDialog<List<String>>(
+      context: context,
+      builder: (_) => _LeaguesDialog(home: info.homeLeague, leagues: info.leagueProviders, picked: _otherLeagues),
+    );
+    // Unchanged: keep the rosters already loaded.
+    if (picked == null || !mounted || picked.join(',') == _otherLeagues.join(',')) return;
+    setState(() {
+      _otherLeagues = picked;
+      _season = picked.isEmpty ? defaultSeason(_provider) : leagueSeason(info.sport);
+      _docs = [];
+    });
+  }
+
   Widget _sourceAndSeason(ThemeData theme) {
-    final multi = info.providers.length > 1;
-    final showSeason = providerHasSeason(_provider);
+    final sources = info.sources;
+    // The NHL that fills the slots other leagues leave always comes from ESPN.
+    final multi = sources.length > 1 && _otherLeagues.isEmpty;
+    final showSeason = providerHasSeason(_provider) && _otherLeagues.isEmpty;
     if (!multi && !showSeason) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -978,7 +1046,7 @@ class _WizardState extends ConsumerState<SportPatcherWizardScreen> {
                 const SizedBox(width: 12),
                 DropdownButton<String>(
                   value: _provider,
-                  items: [for (final pr in info.providers) DropdownMenuItem(value: pr, child: Text(pr.toUpperCase()))],
+                  items: [for (final pr in sources) DropdownMenuItem(value: pr, child: Text(pr == 'nhl' ? 'NHL.com' : pr.toUpperCase()))],
                   onChanged: (v) => setState(() {
                     _provider = v ?? _provider;
                     _season = defaultSeason(_provider);
@@ -1408,8 +1476,8 @@ class _WizardState extends ConsumerState<SportPatcherWizardScreen> {
                           sport: info.sport,
                           info: info,
                           romPath: _romPath,
-                          slot: noSlot ? null : (slotInfo?.teamSlots[t.code] ?? (info.multiLeague ? info.slotGroups[d].first + i : i)),
-                          rosterCounts: slotInfo?.countsFor(t.code),
+                          slot: noSlot ? null : (slotInfo?.teamSlots[t.slotCode] ?? (info.multiLeague ? info.slotGroups[d].first + i : i)),
+                          rosterCounts: slotInfo?.countsFor(t.slotCode),
                           teamLogos: info.supportsLogos ? _teamLogos : null,
                         ),
                       ),
@@ -2089,4 +2157,49 @@ class _WizardState extends ConsumerState<SportPatcherWizardScreen> {
       ],
     );
   }
+}
+
+/// Change's list: the other leagues a hockey or baseball patch can take its
+/// clubs from, ticked in the order they fill the slots. Pops the codes
+/// ticked, or null on Cancel.
+class _LeaguesDialog extends StatefulWidget {
+  final String home;
+  final List<String> leagues;
+  final List<String> picked;
+  const _LeaguesDialog({required this.home, required this.leagues, required this.picked});
+
+  @override
+  State<_LeaguesDialog> createState() => _LeaguesDialogState();
+}
+
+class _LeaguesDialogState extends State<_LeaguesDialog> {
+  late final _picked = List.of(widget.picked);
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Leagues'),
+        content: SizedBox(
+          width: 480,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Text("The clubs of the leagues you tick take the game's slots, league by league in the order you tick them; "
+                  '${widget.home} clubs keep the slots left. Tick none for the ${widget.home} alone.'),
+              const SizedBox(height: 8),
+              for (final (i, l) in widget.leagues.indexed)
+                CheckboxListTile(
+                  autofocus: i == 0,
+                  value: _picked.contains(l),
+                  title: Text(leagueName(l)),
+                  subtitle: leagueDescription(l).isEmpty ? null : Text(leagueDescription(l)),
+                  onChanged: (on) => setState(() => on == true ? _picked.add(l) : _picked.remove(l)),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, _picked), child: const Text('Done')),
+        ],
+      );
 }

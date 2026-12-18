@@ -266,6 +266,20 @@ void main() {
     expect(asked, [['BOS', 'MIN']]); // once, on arrival
   });
 
+  testWidgets("NHL '94 finds another league's club by the slot it takes, not by its own code", (t) async {
+    final asked = <List<String>>[];
+    final tappara = RosterTeam(teamRaw: {'id': 7, 'name': 'Tappara', 'code': 'TAP', 'slot_code': 'BOS'}, players: [], statsRaw: {}, extraRaw: {});
+    await pumpNhl(t, [tappara], ({required gameId, required romPath, codes = const []}) async {
+      asked.add(codes);
+      return RomInfo(isValid: true, slots: const [], rosterCounts: const [[2, 9, 7], [2, 15, 7]], teamSlots: {'BOS': 1});
+    });
+    expect(find.text('no slot'), findsNothing);
+    await t.tap(find.text('Tappara'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('ROM uses 2 G, 15 F, 7 D'), findsOneWidget);
+    expect(asked, [['BOS']]);
+  });
+
   testWidgets("NHL '94 asks for the slots again after a failure, one editor per tap", (t) async {
     var calls = 0;
     await pumpNhl(t, [club(2, 'Boston Bruins', 'BOS')], ({required gameId, required romPath, codes = const []}) async {

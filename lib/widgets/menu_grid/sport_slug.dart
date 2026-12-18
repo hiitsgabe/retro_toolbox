@@ -344,6 +344,19 @@ int defaultSeason(String provider, [DateTime? now]) {
   return providerHasSeason(provider) && now.month < 10 ? now.year - 1 : now.year;
 }
 
+/// The season to fetch other leagues' clubs for, as the library numbers it: a
+/// hockey season by the year it ends, the one under way from October; a
+/// baseball one by the year it is played, the one under way from April.
+/// Before then, the last one played in full.
+int leagueSeason(String sport, [DateTime? now]) {
+  now ??= DateTime.now();
+  if (sport == 'hockey') return now.month >= 10 ? now.year + 1 : now.year;
+  return now.month >= 4 ? now.year : now.year - 1;
+}
+
+/// [season] as [leagueSeason] numbers it, the way people say it (2026-27).
+String seasonName(String sport, int season) => sport == 'hockey' ? '${season - 1}-${(season % 100).toString().padLeft(2, '0')}' : '$season';
+
 Color sportBrandColor(String sport) =>
     _sportColors[sport.toLowerCase()] ?? const Color(0xFF55606E);
 

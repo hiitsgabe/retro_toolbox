@@ -54,6 +54,9 @@ How it works:
   one patch and can update the national teams too; ISS 2000 and ISS Deluxe put the clubs in their national-team
   slots and can fill the slots they leave with today's national squads; ISS Deluxe groups the clubs on
   team select's first pages under the league's name. You can add any ESPN league yourself (see below).
+  The hockey games take the NHL and the baseball games MLB; Change swaps in one or more other leagues
+  (the AHL, the CHL's three, the ECHL, the Liiga and the SHL; Triple-A down to Single-A, the Mexican League
+  and NPB), whose clubs take the game's slots while the NHL or MLB keeps the ones left.
 - **Teams:** reorder teams into the game's slots, add or remove them, and edit each squad: starters,
   bench, names, numbers, positions, stats and team colours, with player photos and club crests.
 - **Look** (on the games that support it, such as Winning Eleven 2002, PES 2013, ISS, ISS Deluxe, ISS 2000, NHL 2005 and NHL 07):
@@ -196,7 +199,7 @@ flutter pub get
 # Package the embedded Python app. Run once, and again after changing python_app/ or bumping serious_python.
 # -p Android | Darwin | Windows | Linux
 dart run serious_python:main package python_app/ -p Android \
-  -r zstandard -r pycryptodome -r "retro-roster-patcher[images]>=0.9.17"
+  -r zstandard -r pycryptodome -r "retro-roster-patcher[images]>=0.9.18"
 
 # macOS only: export the SPM cache key before every build/run
 export SP_NATIVE_SET="$(cat build/.serious_python_spm_key)"

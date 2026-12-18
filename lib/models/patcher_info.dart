@@ -9,6 +9,11 @@ class PatcherInfo {
   final bool requiresSlotMapping;
   final List<String> providers;
 
+  /// Among [providers], the other leagues whose clubs can take the game's
+  /// slots, several at once (`ahl,liiga`), the game's own league keeping the
+  /// slots left. Empty from a library older than them.
+  final List<String> leagueProviders;
+
   /// In-game text languages the patch can apply (codes like `en`); empty when
   /// the game has no translation choice.
   final List<String> languages;
@@ -85,6 +90,7 @@ class PatcherInfo {
     required this.sport,
     required this.requiresSlotMapping,
     required this.providers,
+    this.leagueProviders = const [],
     this.languages = const [],
     this.supportsLogos = false,
     this.supportsBlankUnused = false,
@@ -160,6 +166,7 @@ class PatcherInfo {
         sport: (j['sport'] ?? '') as String,
         requiresSlotMapping: (j['requires_slot_mapping'] ?? false) as bool,
         providers: ((j['providers'] as List?) ?? const []).map((e) => '$e').toList(),
+        leagueProviders: ((j['league_providers'] as List?) ?? const []).map((e) => '$e').toList(),
         languages: ((j['languages'] as List?) ?? const []).map((e) => '$e').toList(),
         supportsLogos: (j['supports_logos'] ?? false) as bool,
         supportsBlankUnused: (j['supports_blank_unused'] ?? false) as bool,
@@ -185,7 +192,36 @@ class PatcherInfo {
       );
 
   String get defaultProvider => providers.isNotEmpty ? providers.first : '';
+
+  /// The sources of the game's own league: [providers] less the other leagues.
+  List<String> get sources => [for (final p in providers) if (!leagueProviders.contains(p)) p];
+
+  /// The league the game ships with, which keeps the slots other leagues leave.
+  String get homeLeague => switch (sport) { 'hockey' => 'NHL', 'baseball' => 'MLB', _ => '' };
 }
+
+const _leagueNames = {
+  'ahl': ('AHL', 'American Hockey League. Each club takes its NHL parent club\'s slot.'),
+  'ohl': ('OHL', 'Ontario Hockey League (junior)'),
+  'whl': ('WHL', 'Western Hockey League (junior)'),
+  'qmjhl': ('QMJHL', 'Quebec Maritimes Junior Hockey League'),
+  'echl': ('ECHL', 'North American minor league'),
+  'liiga': ('Liiga', 'Finland'),
+  'shl': ('SHL', 'Sweden, this season only'),
+  'aaa': ('Triple-A', 'International and Pacific Coast Leagues. Each club takes its MLB parent club\'s slot.'),
+  'aa': ('Double-A', 'Each club takes its MLB parent club\'s slot.'),
+  'a+': ('High-A', 'Each club takes its MLB parent club\'s slot.'),
+  'a': ('Single-A', 'Each club takes its MLB parent club\'s slot.'),
+  'lmb': ('LMB', 'Liga Mexicana de Béisbol'),
+  'npb': ('NPB', 'Nippon Professional Baseball, Japan'),
+};
+
+/// Short name of another league a hockey or baseball patch takes clubs from
+/// (`a+` reads High-A); the upper-cased code when unknown.
+String leagueName(String code) => _leagueNames[code]?.$1 ?? code.toUpperCase();
+
+/// One line on that league: what it is, and where its clubs go.
+String leagueDescription(String code) => _leagueNames[code]?.$2 ?? '';
 
 /// What the patch does with the slots a league leaves. [champions]: the club
 /// fill with this season's Champions League clubs first.

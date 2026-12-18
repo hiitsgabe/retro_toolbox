@@ -58,7 +58,47 @@ void main() {
     test('tolerates missing keys', () {
       final info = PatcherInfo.fromJson(const {});
       expect(info.providers, isEmpty);
+      expect(info.leagueProviders, isEmpty);
       expect(info.defaultProvider, '');
+    });
+
+    test("reads the other leagues apart from the sources of the game's own", () {
+      final info = PatcherInfo.fromJson(const {
+        'sport': 'hockey',
+        'providers': ['espn', 'nhl', 'ahl', 'liiga'],
+        'league_providers': ['ahl', 'liiga'],
+      });
+      expect(info.leagueProviders, ['ahl', 'liiga']);
+      expect(info.sources, ['espn', 'nhl']);
+      expect(info.defaultProvider, 'espn');
+      expect(info.homeLeague, 'NHL');
+      expect(PatcherInfo.fromJson(const {'sport': 'baseball'}).homeLeague, 'MLB');
+    });
+  });
+
+  group('other leagues', () {
+    test('a hockey season goes by the year it ends, the one under way from October', () {
+      expect(leagueSeason('hockey', DateTime(2026, 9, 30)), 2026);
+      expect(leagueSeason('hockey', DateTime(2026, 10, 1)), 2027);
+      expect(leagueSeason('hockey', DateTime(2027, 3, 1)), 2027);
+    });
+
+    test('a baseball season goes by the year it is played, the one under way from April', () {
+      expect(leagueSeason('baseball', DateTime(2027, 3, 31)), 2026);
+      expect(leagueSeason('baseball', DateTime(2027, 4, 1)), 2027);
+      expect(leagueSeason('baseball', DateTime(2026, 12, 17)), 2026);
+    });
+
+    test('a hockey season is named by both its years', () {
+      expect(seasonName('hockey', 2027), '2026-27');
+      expect(seasonName('hockey', 2000), '1999-00');
+      expect(seasonName('baseball', 2026), '2026');
+    });
+
+    test('a league code reads as its short name, unknown ones upper-cased', () {
+      expect(leagueName('a+'), 'High-A');
+      expect(leagueName('liiga'), 'Liiga');
+      expect(leagueName('xyz'), 'XYZ');
     });
   });
 
